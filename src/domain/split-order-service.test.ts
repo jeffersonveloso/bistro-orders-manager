@@ -5,6 +5,7 @@ import {
   splitProviderOrder,
 } from "@/src/domain/split-order-service";
 import { listMockKitchenMappings } from "@/src/infrastructure/mock-order-provider";
+import { testKitchenIds } from "@/src/test/kitchen-test-ids";
 
 const demoKitchenMappings = listMockKitchenMappings();
 
@@ -37,8 +38,8 @@ describe("splitProviderOrder", () => {
 
     expect(result.tickets).toHaveLength(2);
     expect(result.items.map((item) => item.kitchenId)).toEqual([
-      "kitchen-1",
-      "kitchen-2",
+      testKitchenIds.kitchen1,
+      testKitchenIds.kitchen2,
     ]);
   });
 
@@ -68,7 +69,7 @@ describe("splitProviderOrder", () => {
     );
 
     expect(result.tickets).toHaveLength(1);
-    expect(result.tickets[0]?.kitchenId).toBe("kitchen-1");
+    expect(result.tickets[0]?.kitchenId).toBe(testKitchenIds.kitchen1);
   });
 
   it("matches provider catalog ids while persisting the local item id", () => {
@@ -89,7 +90,7 @@ describe("splitProviderOrder", () => {
       },
       [
         {
-          kitchenId: "kitchen-2",
+          kitchenId: testKitchenIds.kitchen2,
           menuItemId: "local-croissant-id",
           menuItemName: "Croissant",
           providerExternalId: "provider-croissant",
@@ -97,7 +98,7 @@ describe("splitProviderOrder", () => {
       ],
     );
 
-    expect(result.items[0]?.kitchenId).toBe("kitchen-2");
+    expect(result.items[0]?.kitchenId).toBe(testKitchenIds.kitchen2);
     expect(result.items[0]?.menuItemId).toBe("local-croissant-id");
   });
 
@@ -119,7 +120,7 @@ describe("splitProviderOrder", () => {
       },
       [
         {
-          kitchenId: "kitchen-2",
+          kitchenId: testKitchenIds.kitchen2,
           menuItemId: "local-croissant-id",
           menuItemName: "Croissant antigo no mapping",
           providerExternalId: "provider-croissant",
@@ -151,7 +152,7 @@ describe("splitProviderOrder", () => {
       },
       [
         {
-          kitchenId: "kitchen-1",
+          kitchenId: testKitchenIds.kitchen1,
           menuItemId: "local-cappuccino-id",
           menuItemName: "Cappuccino",
           providerItemId: "provider-item-cappuccino",
@@ -159,7 +160,7 @@ describe("splitProviderOrder", () => {
       ],
     );
 
-    expect(result.items[0]?.kitchenId).toBe("kitchen-1");
+    expect(result.items[0]?.kitchenId).toBe(testKitchenIds.kitchen1);
     expect(result.items[0]?.menuItemId).toBe("local-cappuccino-id");
   });
 

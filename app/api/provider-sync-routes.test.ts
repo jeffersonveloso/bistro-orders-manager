@@ -10,6 +10,7 @@ import type { AreaAccessRuntimeConfig } from "@/src/infrastructure/area-session"
 import { signAreaSession } from "@/src/infrastructure/area-session";
 import type { AreaSession } from "@/src/domain/area-access";
 import { createProductionTestContext } from "@/src/infrastructure/sqlite";
+import { testKitchenIds } from "@/src/test/kitchen-test-ids";
 import {
   handlePostAnotaWebhook,
   providerSyncSecretHeaders as webhookSecretHeaders,
@@ -1077,7 +1078,7 @@ describe("provider sync routes", () => {
         expect.arrayContaining([
           expect.objectContaining({
             externalItemId: "external-apply-route-juice",
-            kitchenId: "kitchen-1",
+            kitchenId: testKitchenIds.kitchen1,
             status: "new",
           }),
         ]),

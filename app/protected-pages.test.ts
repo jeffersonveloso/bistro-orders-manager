@@ -6,6 +6,9 @@ import {
   requireSalonPageAccess,
 } from "@/app/_lib/area-access-page";
 import CatalogPage, { loadCatalogPage } from "@/app/catalog/page";
+import KitchenManagementPage, {
+  loadKitchenManagementPage,
+} from "@/app/kitchens/page";
 import { loadOrderPage } from "@/app/orders/[orderId]/page";
 import Home, { loadHomePage } from "@/app/page";
 import SalonPage, { loadSalonPage } from "@/app/salon/page";
@@ -15,7 +18,10 @@ import {
   areaAccessCookieName,
   signAreaSession,
 } from "@/src/infrastructure/area-session";
+import { defaultLegacyOperationalKitchenIds } from "@/src/infrastructure/kitchen-seeds";
 import { createProductionTestContext } from "@/src/infrastructure/sqlite";
+
+const kitchen1Id = defaultLegacyOperationalKitchenIds.kitchen1;
 
 const { cookiesMock, notFoundMock, redirectMock } = vi.hoisted(() => {
   return {
@@ -62,6 +68,7 @@ function createCookieStore(
   config: AreaAccessRuntimeConfig,
   areaId?: AreaId,
   expiresAt = "2099-12-31T23:59:59.000Z",
+  role: "station" | "manager" | "admin" = "station",
 ): { get(name: string): { value: string } | undefined } {
   return {
     get(name: string) {
@@ -75,6 +82,7 @@ function createCookieStore(
             areaId,
             expiresAt,
             issuedAt: "2026-05-13T00:00:00.000Z",
+            role,
             version: 1,
           },
           config,
@@ -227,7 +235,7 @@ describe("protected server pages", () => {
         repository: context.repository,
       });
 
-      expect(result.activeKitchenId).toBe("kitchen-1");
+      expect(result.activeKitchenId).toBe(kitchen1Id);
       expect(result.initialData.kitchens).toHaveLength(2);
       expect(result.initialData.generatedAt).toEqual(expect.any(String));
       expect(refresh).toHaveBeenCalledTimes(1);
@@ -252,7 +260,7 @@ describe("protected server pages", () => {
       };
     };
 
-    expect(page.props.activeKitchenId).toBe("kitchen-1");
+    expect(page.props.activeKitchenId).toBe(kitchen1Id);
     expect(page.props.initialData.kitchens).toHaveLength(2);
   });
 
@@ -327,7 +335,7 @@ describe("protected server pages", () => {
       },
     );
 
-    expect(result.focusKitchenId).toBe("kitchen-1");
+    expect(result.focusKitchenId).toBe(kitchen1Id);
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
@@ -384,8 +392,8 @@ describe("protected server pages", () => {
         },
       );
 
-      expect(result.kitchenId).toBe("kitchen-1");
-      expect(result.initialData.focusKitchenId).toBe("kitchen-1");
+      expect(result.kitchenId).toBe(kitchen1Id);
+      expect(result.initialData.focusKitchenId).toBe(kitchen1Id);
       expect(result.orderId).toBe("order_anota-101");
       expect(refresh).toHaveBeenCalledTimes(1);
     } finally {
@@ -456,5 +464,57 @@ describe("protected server pages", () => {
     );
 
     await expect(CatalogPage()).resolves.toBeTruthy();
+  });
+
+  it("keeps the protected kitchens page behind elevated access and loads it for manager sessions", async () => {
+    const context = createProductionTestContext();
+    const config = createRuntimeConfig();
+
+    try {
+      await expect(
+        loadKitchenManagementPage({
+          config,
+          cookieStore: createCookieStore(config, "kitchen-1"),
+          now: new Date("2026-05-24T12:00:00.000Z"),
+          repository: context.repository,
+        }),
+      ).rejects.toThrow("NEXT_REDIRECT:/");
+
+      const result = await loadKitchenManagementPage({
+        config,
+        cookieStore: createCookieStore(
+          config,
+          "kitchen-1",
+          "2099-12-31T23:59:59.000Z",
+          "manager",
+        ),
+        now: new Date("2026-05-24T12:00:00.000Z"),
+        repository: context.repository,
+      });
+
+      expect(result.role).toBe("manager");
+      expect(result.initialData.kitchens).toHaveLength(2);
+    } finally {
+      context.close();
+    }
+  });
+
+  it("renders the protected kitchens page for elevated sessions", async () => {
+    process.env.BISTRO_ACCESS_PIN_KITCHEN_1 = "1111";
+    process.env.BISTRO_ACCESS_PIN_KITCHEN_2 = "2222";
+    process.env.BISTRO_ACCESS_PIN_SALON = "3333";
+    process.env.BISTRO_ACCESS_PIN_MANAGER = "4444";
+    process.env.BISTRO_ACCESS_PIN_ADMIN = "9999";
+    process.env.BISTRO_ACCESS_SESSION_SECRET = "page-secret";
+    cookiesMock.mockResolvedValue(
+      createCookieStore(
+        createRuntimeConfig(),
+        "kitchen-1",
+        "2099-12-31T23:59:59.000Z",
+        "manager",
+      ),
+    );
+
+    await expect(KitchenManagementPage()).resolves.toBeTruthy();
   });
 });

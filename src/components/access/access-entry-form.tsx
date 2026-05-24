@@ -3,6 +3,7 @@
 import { ArrowRight, ChefHat, Store } from "lucide-react";
 import { useState } from "react";
 
+import type { AccessAreaOption } from "@/src/application/area-access-service";
 import type { AreaId } from "@/src/domain/area-access";
 import { Button } from "@/src/components/ui/button";
 import { Card } from "@/src/components/ui/card";
@@ -13,48 +14,20 @@ export interface AccessEntryNotice {
   tone: "error" | "info" | "warning";
 }
 
-const areaOptions: Array<{
-  areaId: AreaId;
-  description: string;
-  icon: typeof ChefHat;
-  label: string;
-  routeLabel: string;
-}> = [
-  {
-    areaId: "kitchen-1",
-    description: "Fila principal de bebidas, empratados leves e finalizacoes.",
-    icon: ChefHat,
-    label: "Cozinha 1",
-    routeLabel: "Board da cozinha",
-  },
-  {
-    areaId: "kitchen-2",
-    description: "Linha de fornadas, massas e itens quentes da producao.",
-    icon: ChefHat,
-    label: "Cozinha 2",
-    routeLabel: "Board da cozinha",
-  },
-  {
-    areaId: "salon",
-    description: "Acompanhamento consolidado para atendimento e expedicao.",
-    icon: Store,
-    label: "Salao",
-    routeLabel: "Resumo do atendimento",
-  },
-];
-
 export function AccessEntryForm({
+  areas,
   initialAreaId,
   initialNext,
   initialNotice,
   unavailableMessage,
 }: {
+  areas: AccessAreaOption[];
   initialAreaId?: AreaId;
   initialNext?: string;
   initialNotice?: AccessEntryNotice;
   unavailableMessage?: string;
 }) {
-  const defaultAreaId = initialAreaId ?? deriveInitialAreaId(initialNext);
+  const defaultAreaId = initialAreaId ?? deriveInitialAreaId(initialNext, areas);
   const [selectedAreaId, setSelectedAreaId] = useState(defaultAreaId);
   const accessDisabled = Boolean(unavailableMessage);
 
@@ -91,8 +64,8 @@ export function AccessEntryForm({
             </div>
 
             <div className="grid gap-4 md:grid-cols-3">
-              {areaOptions.map((option) => {
-                const Icon = option.icon;
+              {areas.map((option) => {
+                const Icon = option.kind === "salon" ? Store : ChefHat;
                 const isSelected = option.areaId === selectedAreaId;
 
                 return (
@@ -103,7 +76,7 @@ export function AccessEntryForm({
                         ? "border-[var(--panel-border-strong)] bg-[color-mix(in_oklab,var(--accent-hot)_14%,white)]"
                         : "border-[var(--panel-border)]",
                     )}
-                    data-testid={`access-hero-area-${option.areaId}`}
+                    data-testid={`access-hero-area-${option.slug}`}
                     key={option.areaId}
                   >
                     <div className="flex items-center gap-3 text-[var(--ink-strong)]">
@@ -156,11 +129,11 @@ export function AccessEntryForm({
                   Area
                 </legend>
                 <div className="grid gap-3">
-                  {areaOptions.map((option) => (
+                  {areas.map((option) => (
                     <label
                       aria-pressed={option.areaId === selectedAreaId}
                       className="block cursor-pointer"
-                      data-testid={`access-area-${option.areaId}`}
+                      data-testid={`access-area-${option.slug}`}
                       key={option.areaId}
                     >
                       <input
@@ -275,25 +248,37 @@ export function AccessEntryForm({
   );
 }
 
-function deriveInitialAreaId(next?: string): AreaId {
+function deriveInitialAreaId(
+  next: string | undefined,
+  areas: AccessAreaOption[],
+): AreaId {
+  const firstKitchenArea =
+    areas.find((area) => area.kind === "kitchen")?.areaId ?? areas[0]?.areaId ?? "salon";
+
   if (!next) {
-    return "kitchen-1";
+    return firstKitchenArea;
   }
 
   try {
     const parsedTarget = new URL(next, "http://localhost");
     const kitchenId = parsedTarget.searchParams.get("kitchen");
 
-    if (kitchenId === "kitchen-1" || kitchenId === "kitchen-2") {
-      return kitchenId;
+    if (kitchenId) {
+      const matchingArea = areas.find(
+        (area) => area.areaId === kitchenId || area.slug === kitchenId,
+      );
+
+      if (matchingArea) {
+        return matchingArea.areaId;
+      }
     }
 
     if (parsedTarget.pathname === "/salon") {
       return "salon";
     }
   } catch {
-    return "kitchen-1";
+    return firstKitchenArea;
   }
 
-  return "kitchen-1";
+  return firstKitchenArea;
 }

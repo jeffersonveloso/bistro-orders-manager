@@ -21,6 +21,7 @@ import type { CatalogMappingRepository } from "@/src/application/catalog-mapping
 import type { AreaAccessRuntimeConfig } from "@/src/infrastructure/area-session";
 import { signAreaSession } from "@/src/infrastructure/area-session";
 import { createProductionTestContext } from "@/src/infrastructure/sqlite";
+import { testKitchenIds } from "@/src/test/kitchen-test-ids";
 
 function createRuntimeConfig(): AreaAccessRuntimeConfig {
   return {
@@ -449,7 +450,7 @@ describe("catalog API direct handlers", () => {
       expect(response.status).toBe(200);
       expect(body.mapping).toEqual(
         expect.objectContaining({
-          kitchenId: "kitchen-2",
+          kitchenId: testKitchenIds.kitchen2,
           menuItemId: "bolo-de-milho",
           menuItemName: "Bolo de milho",
           providerExternalId: "bolo-de-milho",

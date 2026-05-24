@@ -7,10 +7,10 @@ import type {
   ProviderSyncService,
 } from "@/src/application/ports";
 import {
-  isKitchenId,
   type Kitchen,
   type KitchenId,
   type MenuItemKitchenMapping,
+  resolveKitchenReference,
 } from "@/src/domain/production";
 import type {
   ProviderCatalogItem,
@@ -314,9 +314,11 @@ export async function upsertCatalogMappingAndReplay({
   repository: CatalogMappingRepository;
   syncService: ProviderSyncService;
 }): Promise<UpsertCatalogMappingResult> {
+  const kitchens = repository.listKitchens();
   const existingMappings = repository.listKitchenMappings();
   const mapping = normalizeCatalogMappingInput({
     existingMappings,
+    kitchens,
     generateMenuItemId,
     input,
   });
@@ -373,10 +375,12 @@ export async function upsertCatalogMappingAndReplay({
 function normalizeCatalogMappingInput(
   {
     existingMappings,
+    kitchens,
     generateMenuItemId = () => crypto.randomUUID(),
     input,
   }: {
     existingMappings: MenuItemKitchenMapping[];
+    kitchens: Kitchen[];
     generateMenuItemId?: () => string;
     input: UpsertCatalogMappingInput;
   },
@@ -392,8 +396,9 @@ function normalizeCatalogMappingInput(
   const mirrorMenuItemIdToProviderExternalId =
     input.mirrorMenuItemIdToProviderExternalId === true;
   const normalizedMenuItemName = normalizeLooseKey(menuItemName);
+  const kitchen = resolveKitchenReference(kitchens, kitchenId);
 
-  if (!isKitchenId(kitchenId)) {
+  if (!kitchen) {
     throw new TypeError("Invalid kitchenId");
   }
 
@@ -436,7 +441,7 @@ function normalizeCatalogMappingInput(
     generateMenuItemId();
 
   return {
-    kitchenId,
+    kitchenId: kitchen.id,
     menuItemId,
     menuItemName,
     providerItemId:

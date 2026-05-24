@@ -1,6 +1,7 @@
 VERIFICATION REPORT
 -------------------
 Claim: Operational Hardening passes the repository verification gate, the planned auth regression matrix, and the final local runtime QA pass, with documentation updated to match the verified catalog-deferral behavior.
+Checklist reference: `qa/live-integration-post-qa-checklist.md`
 Command: `npm run lint` -> `npm run test:run -- --coverage` -> `npm run build` -> `npm run test:e2e`
 Executed: 2026-05-13 final rerun after fixing a time-coupled auth test fixture; final API rerun recorded at `2026-05-13T16:04:33.546Z`
 Exit code: 0

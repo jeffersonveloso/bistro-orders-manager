@@ -8,15 +8,12 @@ import {
   readJsonObject,
 } from "@/app/api/_lib/provider-sync-route";
 import type { ProductionRepository } from "@/src/application/ports";
+import { AreaAuthorizationError } from "@/src/application/area-access-service";
 import {
   completeTicketProduction,
   startTicketProduction,
 } from "@/src/application/production-service";
-import {
-  hasAreaAccess,
-  isElevatedAccessRole,
-} from "@/src/domain/area-access";
-import { isKitchenId } from "@/src/domain/production";
+import { isKitchenId, resolveKitchenReference } from "@/src/domain/production";
 import { getProductionRepository } from "@/src/infrastructure/sqlite";
 
 export const runtime = "nodejs";
@@ -47,19 +44,29 @@ export function handlePatchKitchenTicket(
   }
 
   const aggregate = repository.getOrderAggregate(orderId);
+  const resolvedKitchenId =
+    resolveKitchenReference(repository.listKitchens(), kitchenId)?.id ?? kitchenId;
 
   if (!aggregate) {
     return jsonNoStore("Order not found", { status: 404 });
   }
 
-  if (!aggregate.tickets.some((ticket) => ticket.kitchenId === kitchenId)) {
+  const isKnownKitchen =
+    resolvedKitchenId !== kitchenId ||
+    repository.listKitchens().some((kitchen) => kitchen.id === kitchenId);
+
+  if (!isKnownKitchen) {
+    return jsonNoStore("Invalid kitchen", { status: 400 });
+  }
+
+  if (!aggregate.tickets.some((ticket) => ticket.kitchenId === resolvedKitchenId)) {
     return jsonNoStore("Kitchen ticket not found", { status: 404 });
   }
 
   if (action === "start") {
-    startTicketProduction(repository, orderId, kitchenId);
+    startTicketProduction(repository, orderId, resolvedKitchenId);
   } else {
-    completeTicketProduction(repository, orderId, kitchenId);
+    completeTicketProduction(repository, orderId, resolvedKitchenId);
   }
 
   return jsonNoStore(
@@ -80,14 +87,19 @@ export async function handlePatchKitchenTicketRoute(
 ) {
   return withKitchenArea(
     request,
-    async ({ kitchenId: sessionKitchenId, session }) => {
-      if (
-        isKitchenId(kitchenId) &&
-        kitchenId !== sessionKitchenId &&
-        (!isElevatedAccessRole(session.role) ||
-          !hasAreaAccess(session, kitchenId))
-      ) {
-        return forbiddenAreaResponse();
+    async ({ areaAccessService, session }) => {
+      const repository = dependencies.repository ?? getProductionRepository();
+      const resolvedKitchenId =
+        resolveKitchenReference(repository.listKitchens(), kitchenId)?.id ?? kitchenId;
+
+      try {
+        areaAccessService.resolveFocusKitchen(session, resolvedKitchenId);
+      } catch (error) {
+        if (error instanceof AreaAuthorizationError) {
+          return forbiddenAreaResponse();
+        }
+
+        throw error;
       }
 
       const bodyResult = await readJsonObject(request);
@@ -97,13 +109,13 @@ export async function handlePatchKitchenTicketRoute(
       }
 
       return handlePatchKitchenTicket(
-        dependencies.repository ?? getProductionRepository(),
+        repository,
         {
           action:
             typeof bodyResult.value.action === "string"
               ? bodyResult.value.action
               : undefined,
-          kitchenId,
+          kitchenId: resolvedKitchenId,
           orderId,
         },
       );

@@ -9,6 +9,7 @@ import { createProviderSyncService } from "@/src/application/provider-sync-servi
 import type { ProviderOrderSnapshot } from "@/src/domain/provider-sync";
 import { createMockOrderSyncProvider } from "@/src/infrastructure/mock-order-provider";
 import { createProductionTestContext } from "@/src/infrastructure/sqlite";
+import { resolveKitchenTestId, testKitchenIds } from "@/src/test/kitchen-test-ids";
 
 function createSnapshot(
   externalOrderId: string,
@@ -1020,7 +1021,7 @@ describe("provider sync service", () => {
         "kitchen-1",
       );
       const kitchen1Preparing = dashboard.kitchens
-        .find((kitchen) => kitchen.id === "kitchen-1")
+        .find((kitchen) => kitchen.id === testKitchenIds.kitchen1)
         ?.columns.find((column) => column.status === "in_preparation")
         ?.tickets.find((ticket) => ticket.orderId === imported.orderId);
 
@@ -1037,12 +1038,12 @@ describe("provider sync service", () => {
         expect.arrayContaining([
           expect.objectContaining({
             externalItemId: "external-apply-added-item-drink",
-            kitchenId: "kitchen-1",
+            kitchenId: testKitchenIds.kitchen1,
             status: "ready",
           }),
           expect.objectContaining({
             externalItemId: "external-apply-added-item-juice",
-            kitchenId: "kitchen-1",
+            kitchenId: testKitchenIds.kitchen1,
             name: "Suco de laranja",
             providerAddedAt: expect.any(String),
             quantity: 1,
@@ -1050,7 +1051,7 @@ describe("provider sync service", () => {
           }),
           expect.objectContaining({
             externalItemId: "external-apply-added-item-bakery",
-            kitchenId: "kitchen-2",
+            kitchenId: testKitchenIds.kitchen2,
             status: "new",
           }),
         ]),
@@ -1155,7 +1156,7 @@ describe("provider sync service", () => {
         "kitchen-1",
       );
       const kitchen1Card = getDashboardData(context.repository).kitchens
-        .find((kitchen) => kitchen.id === "kitchen-1")
+        .find((kitchen) => kitchen.id === testKitchenIds.kitchen1)
         ?.columns.flatMap((column) => column.tickets)
         .find((ticket) => ticket.orderId === imported.orderId);
 
@@ -1538,7 +1539,7 @@ describe("provider sync service", () => {
             VALUES (?, ?, ?)
           `,
         )
-        .run("new-anota-item", "Item novo", "kitchen-2");
+        .run("new-anota-item", "Item novo", resolveKitchenTestId("kitchen-2"));
 
       const secondRun = await service.reconcileConfirmedOrders({
         provider: "anota_ai",

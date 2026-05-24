@@ -3,8 +3,8 @@ import { NextResponse } from "next/server";
 import {
   AreaAuthenticationError,
   createAreaAccessService,
+  type AreaAccessRepository,
 } from "@/src/application/area-access-service";
-import { isAreaId } from "@/src/domain/area-access";
 import {
   AreaAccessConfigurationError,
   createAreaSessionCookieOptions,
@@ -13,17 +13,29 @@ import {
   signAreaSession,
   shouldUseSecureAreaCookies,
 } from "@/src/infrastructure/area-session";
+import { getProductionRepository } from "@/src/infrastructure/sqlite";
+
+export interface AccessEnterRouteDependencies {
+  areaAccessRepository?: AreaAccessRepository;
+}
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
+  return handlePostAccessEnter(request);
+}
+
+export async function handlePostAccessEnter(
+  request: Request,
+  dependencies: AccessEnterRouteDependencies = {},
+) {
   const formData = await request.formData();
   const areaId = normalizeOptionalString(formData.get("areaId"));
   const next = normalizeOptionalString(formData.get("next"));
   const pin = normalizeOptionalString(formData.get("pin"));
 
-  if (!areaId || !isAreaId(areaId) || !pin) {
+  if (!areaId || !pin) {
     return redirectBackToAccess(request, {
       areaId,
       next,
@@ -34,7 +46,11 @@ export async function POST(request: Request) {
   try {
     const now = new Date();
     const config = loadAreaAccessRuntimeConfig();
-    const areaAccessService = createAreaAccessService(config, () => now);
+    const areaAccessService = createAreaAccessService(
+      config,
+      dependencies.areaAccessRepository ?? getProductionRepository(),
+      () => now,
+    );
     const session = areaAccessService.authenticate(areaId, pin);
     const redirectTo = areaAccessService.resolveNextTarget(session, next);
     const targetUrl = new URL(redirectTo, getAreaRequestOrigin(request));

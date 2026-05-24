@@ -1,13 +1,9 @@
-export const areaIds = ["kitchen-1", "kitchen-2", "salon"] as const;
+export const SALON_AREA_ID = "salon" as const;
 
-export type AreaId = (typeof areaIds)[number];
-
-export const kitchenAreaIds = ["kitchen-1", "kitchen-2"] as const;
-
-export type KitchenAreaId = (typeof kitchenAreaIds)[number];
+export type AreaId = string;
+export type KitchenAreaId = string;
 
 export const accessRoles = ["station", "manager", "admin"] as const;
-
 export type AccessRole = (typeof accessRoles)[number];
 
 export const elevatedAccessRoles = ["manager", "admin"] as const;
@@ -23,14 +19,14 @@ export interface AreaSession {
   version: typeof AREA_SESSION_VERSION;
 }
 
-export const canonicalAreaPaths: Record<AreaId, string> = {
-  "kitchen-1": "/",
-  "kitchen-2": "/",
-  salon: "/salon",
-};
-
 export function isAreaId(value: string): value is AreaId {
-  return areaIds.includes(value as AreaId);
+  const normalizedValue = value.trim();
+
+  return normalizedValue.length > 0 && !isAccessRole(normalizedValue);
+}
+
+export function isSalonAreaId(value: string): value is typeof SALON_AREA_ID {
+  return value === SALON_AREA_ID;
 }
 
 export function isAccessRole(value: string): value is AccessRole {
@@ -38,11 +34,11 @@ export function isAccessRole(value: string): value is AccessRole {
 }
 
 export function isKitchenAreaId(value: string): value is KitchenAreaId {
-  return kitchenAreaIds.includes(value as KitchenAreaId);
+  return isAreaId(value) && !isSalonAreaId(value);
 }
 
 export function isKitchenArea(areaId: AreaId): areaId is KitchenAreaId {
-  return areaId === "kitchen-1" || areaId === "kitchen-2";
+  return !isSalonAreaId(areaId);
 }
 
 export function isElevatedAccessRole(role: AccessRole) {
@@ -64,7 +60,7 @@ export function canManageKitchenWithSession(
 }
 
 export function getCanonicalAreaPath(areaId: AreaId) {
-  return canonicalAreaPaths[areaId];
+  return isSalonAreaId(areaId) ? "/salon" : "/";
 }
 
 export function getCanonicalKitchenOrderPath(

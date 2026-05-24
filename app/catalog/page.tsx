@@ -36,6 +36,7 @@ export async function loadCatalogPage(
     dependencies.catalogAdminProvider ?? createConfiguredCatalogAdminProvider();
 
   return {
+    canManageKitchens: isElevatedAccessRole(context.session.role),
     initialData: await getCatalogMappingPageDataFromProvider({
       catalogAdminProvider,
       repository,
@@ -45,7 +46,12 @@ export async function loadCatalogPage(
 }
 
 export default async function CatalogPage() {
-  const { initialData } = await loadCatalogPage();
+  const { canManageKitchens, initialData } = await loadCatalogPage();
 
-  return <CatalogMappingsClient initialData={initialData} />;
+  return (
+    <CatalogMappingsClient
+      canManageKitchens={canManageKitchens}
+      initialData={initialData}
+    />
+  );
 }

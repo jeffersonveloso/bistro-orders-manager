@@ -16,3 +16,7 @@ Pedido cancelado
     "id": "69f1f2401749a4e61094297c"
   }
 }
+
+Pedido com adicionais
+
+{"menu_version":2,"_id":"6a13376f3876f0621278dd49","id":"6a13376f3876f0621278dd49","check":1,"shortReference":339,"createdAt":"2026-05-24T17:37:51.489Z","type":"TAKE","time_max":"2026-05-24T17:37:51.489Z","merchant":{"restaurantId":"","name":"Vó Ziluca Bistrô","id":"69f1f2401749a4e61094297c","unit":"69f1f2401749a4e61094297e"},"payments":[{"name":"none","code":"none","value":18,"cardSelected":"","externalId":"","changeFor":0,"prepaid":false}],"customer":{"name":"Não identificado","phone":""},"items":[{"id":0,"name":"Pão de queijo linguiça","quantity":1,"externalId":"dac57083-84b5-46e3-adab-2d55d847d2a5","internalId":"69fe72055396e3bdefe6fd51","price":14,"total":18,"subItems":[{"name":"Queijo","quantity":1,"externalId":"6de570a8-c288-44ac-a014-cd4df18fb7c0","internalId":"6a10b5f857b196e4ec46ee3a","price":4,"total":4,"externalCode":"extra","id":1,"id_parent":0}]}],"total":18,"deliveryFee":0,"pdv":{"status":true,"mode":2},"additionalFees":[],"salesChannel":"anotaai","discounts":[]}

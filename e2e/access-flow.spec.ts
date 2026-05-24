@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { loginThroughAccess } from "@/e2e/support/access";
+import { testKitchenIds } from "@/src/test/kitchen-test-ids";
 
 test("redirects unauthenticated board access to /access", async ({ page }) => {
   await page.goto("/");
@@ -60,7 +61,7 @@ test("redirects current areas away from /catalog", async ({ page }) => {
     pin: "3333",
   });
 
-  await page.goto("/catalog");
+  await page.goto("/catalog").catch(() => null);
 
   await expect(page).toHaveURL(/\/salon$/);
   await expect(page.getByRole("heading", { name: "Salão" })).toBeVisible();
@@ -76,10 +77,10 @@ test("logging in with an order-detail next target normalizes the kitchen focus",
   });
 
   await expect(page).toHaveURL(
-    /\/orders\/order_anota-101\?kitchen=kitchen-2$/,
+    new RegExp(`/orders/order_anota-101\\?kitchen=${testKitchenIds.kitchen2}$`),
   );
   await expect(page.getByTestId("focus-kitchen-name")).toContainText(
-    "Kitchen 2",
+    "Cozinha 2",
   );
 });
 
@@ -93,10 +94,8 @@ test("opening a protected order page without kitchen query canonicalizes to the 
 
   await page.goto("/orders/order_anota-101");
 
-  await expect(page).toHaveURL(
-    /\/orders\/order_anota-101\?kitchen=kitchen-1$/,
-  );
+  await expect(page).toHaveURL(/\/orders\/order_anota-101$/);
   await expect(page.getByTestId("focus-kitchen-name")).toContainText(
-    "Kitchen 1",
+    "Cozinha 1",
   );
 });

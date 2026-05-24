@@ -1,16 +1,17 @@
 import {
   AreaAuthenticationError,
+  type AreaAccessRepository,
   createAreaAccessService,
   type AreaAccessService,
 } from "@/src/application/area-access-service";
-import { isAreaId } from "@/src/domain/area-access";
 import {
   AreaAccessConfigurationError,
   createAreaSessionCookie,
-  shouldUseSecureAreaCookies,
   loadAreaAccessRuntimeConfig,
+  shouldUseSecureAreaCookies,
   type AreaAccessRuntimeConfig,
 } from "@/src/infrastructure/area-session";
+import { getProductionRepository } from "@/src/infrastructure/sqlite";
 import {
   areaAccessConfigurationResponse,
 } from "@/app/api/_lib/area-access-route";
@@ -24,6 +25,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export interface AccessSessionRouteDependencies {
+  areaAccessRepository?: AreaAccessRepository;
   areaAccessService?: AreaAccessService;
   config?: AreaAccessRuntimeConfig;
   env?: NodeJS.ProcessEnv;
@@ -63,7 +65,11 @@ export async function handlePostAccessSession(
     runtime = {
       areaAccessService:
         dependencies.areaAccessService ??
-        createAreaAccessService(config, () => now),
+        createAreaAccessService(
+          config,
+          dependencies.areaAccessRepository ?? getProductionRepository(),
+          () => now,
+        ),
       config,
     };
   } catch (error) {
@@ -103,6 +109,18 @@ export async function handlePostAccessSession(
     );
   } catch (error) {
     if (error instanceof AreaAuthenticationError) {
+      const isKnownArea = runtime.areaAccessService
+        .listAccessAreas()
+        .some(
+          (area) =>
+            area.areaId === parsedLoginRequest.value.areaId ||
+            area.slug === parsedLoginRequest.value.areaId,
+        );
+
+      if (!isKnownArea) {
+        return jsonNoStore("Invalid access payload", { status: 400 });
+      }
+
       return jsonNoStore("Invalid area PIN", { status: 401 });
     }
 
@@ -115,7 +133,7 @@ function parseLoginRequest(body: Record<string, unknown>) {
   const pin = typeof body.pin === "string" ? body.pin : undefined;
   const next = normalizeOptionalString(body.next);
 
-  if (!areaId || !isAreaId(areaId) || typeof pin !== "string" || pin.trim().length === 0) {
+  if (!areaId || typeof pin !== "string" || pin.trim().length === 0) {
     return { ok: false } as const;
   }
 

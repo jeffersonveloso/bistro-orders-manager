@@ -1,4 +1,7 @@
-import type { AreaAccessService } from "@/src/application/area-access-service";
+import type {
+  AreaAccessRepository,
+  AreaAccessService,
+} from "@/src/application/area-access-service";
 import {
   AreaAuthorizationError,
   createAreaAccessService,
@@ -7,14 +10,16 @@ import type { AreaSession, KitchenAreaId } from "@/src/domain/area-access";
 import {
   AreaAccessConfigurationError,
   type AreaAccessRuntimeConfig,
-  shouldUseSecureAreaCookies,
-  maybeCreateRenewedAreaSessionCookie,
   loadAreaAccessRuntimeConfig,
+  maybeCreateRenewedAreaSessionCookie,
+  shouldUseSecureAreaCookies,
   verifyAreaSessionFromCookieHeader,
 } from "@/src/infrastructure/area-session";
+import { getProductionRepository } from "@/src/infrastructure/sqlite";
 import { jsonNoStore } from "@/app/api/_lib/provider-sync-route";
 
 export interface AreaAccessRouteDependencies {
+  areaAccessRepository?: AreaAccessRepository;
   areaAccessService?: AreaAccessService;
   config?: AreaAccessRuntimeConfig;
   env?: NodeJS.ProcessEnv;
@@ -208,7 +213,11 @@ function resolveAreaRouteRuntime(
       value: {
         areaAccessService:
           dependencies.areaAccessService ??
-          createAreaAccessService(config, () => now),
+          createAreaAccessService(
+            config,
+            dependencies.areaAccessRepository ?? getProductionRepository(),
+            () => now,
+          ),
         config,
         now,
       },

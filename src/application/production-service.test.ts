@@ -12,6 +12,7 @@ import type {
   SyncExceptionRecord,
 } from "@/src/domain/provider-sync";
 import { createProductionTestContext } from "@/src/infrastructure/sqlite";
+import { testKitchenIds } from "@/src/test/kitchen-test-ids";
 
 function createAggregate(orderId = "order_sync"): OrderAggregate {
   return {
@@ -327,7 +328,7 @@ describe("production demo scenarios", () => {
         "kitchen-2",
       );
 
-      expect(detail?.focusKitchenId).toBe("kitchen-2");
+      expect(detail?.focusKitchenId).toBe(testKitchenIds.kitchen2);
       expect(detail?.focusTicketStatus).toBe("in_preparation");
       expect(detail?.otherKitchen?.statusKey).toBe("ready");
       expect(detail?.orderStatusKey).toBe("partially_ready");
@@ -399,7 +400,7 @@ describe("production demo scenarios", () => {
 
       const dashboard = getDashboardData(context.repository);
       const kitchen2Preparing = dashboard.kitchens
-        .find((kitchen) => kitchen.id === "kitchen-2")
+        .find((kitchen) => kitchen.id === testKitchenIds.kitchen2)
         ?.columns.find((column) => column.status === "in_preparation")
         ?.tickets.find((ticket) => ticket.orderId === "order_anota-102");
 
@@ -1031,7 +1032,7 @@ describe("production demo scenarios", () => {
     ).toEqual(
       expect.objectContaining({
         localCancellation: expect.objectContaining({
-          actor: "Gerência • Cozinha 1",
+          actor: "Gerência • Kitchen 1",
           reason: "Webhook de cancelamento não recebido.",
         }),
         ticketStatus: "canceled",

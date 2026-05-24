@@ -7,11 +7,11 @@ import {
   deriveTicketStatus,
   type ItemStatus,
   isLocallyCanceledOrder,
+  type KitchenId,
   type OrderAggregate,
   type OrderStatus,
-  isKitchenId,
-  type KitchenId,
   ORDER_STATUS_LABELS,
+  resolveKitchenReference,
   type TicketStatus,
   TICKET_STATUS_LABELS,
 } from "@/src/domain/production";
@@ -467,15 +467,15 @@ function humanizeAccessRole(
   return role === "admin" ? "Administração" : "Gerência";
 }
 
-function humanizeAreaId(areaId: AreaId) {
-  switch (areaId) {
-    case "kitchen-1":
-      return "Cozinha 1";
-    case "kitchen-2":
-      return "Cozinha 2";
-    case "salon":
-      return "Salão";
+function humanizeAreaId(
+  areaId: AreaId,
+  kitchens: Array<{ id: string; name: string; slug?: string }>,
+) {
+  if (areaId === "salon") {
+    return "Salão";
   }
+
+  return resolveKitchenReference(kitchens, areaId)?.name ?? areaId;
 }
 
 function toLocalCancellationPresentation(
@@ -486,6 +486,7 @@ function toLocalCancellationPresentation(
     | "localCanceledByRole"
     | "localCancellationReason"
   >,
+  kitchens: Array<{ id: string; name: string }>,
 ): LocalCancellationPresentation | null {
   if (
     !order.localCanceledAt ||
@@ -499,6 +500,7 @@ function toLocalCancellationPresentation(
 
   const actor = `${humanizeAccessRole(order.localCanceledByRole)} • ${humanizeAreaId(
     order.localCanceledByAreaId,
+    kitchens,
   )}`;
   const reason = order.localCancellationReason ?? "Sem motivo informado.";
 
@@ -1159,7 +1161,10 @@ export function getDashboardData(repository: ProductionRepository): DashboardDat
             const syncPresentation = syncException
               ? toSyncExceptionPresentation(syncException)
               : null;
-            const localCancellation = toLocalCancellationPresentation(aggregate.order);
+            const localCancellation = toLocalCancellationPresentation(
+              aggregate.order,
+              context.kitchens,
+            );
             const providerState = context.syncRepository
               ? context.syncRepository.getProviderOrder({
                   provider: "anota_ai",
@@ -1312,19 +1317,22 @@ export function getOrderDetailData(
     return undefined;
   }
 
+  const kitchens = repository.listKitchens();
   const availableKitchenIds = aggregate.tickets.map((ticket) => ticket.kitchenId);
+  const resolvedRequestedKitchenId = resolveKitchenReference(
+    kitchens,
+    requestedKitchenId,
+  )?.id;
   const focusKitchenId =
-    requestedKitchenId &&
-    isKitchenId(requestedKitchenId) &&
-    availableKitchenIds.includes(requestedKitchenId)
-      ? requestedKitchenId
+    resolvedRequestedKitchenId &&
+    availableKitchenIds.includes(resolvedRequestedKitchenId)
+      ? resolvedRequestedKitchenId
       : availableKitchenIds[0];
 
   if (!focusKitchenId) {
     return undefined;
   }
 
-  const kitchens = repository.listKitchens();
   const focusKitchen = kitchens.find((kitchen) => kitchen.id === focusKitchenId);
   const otherKitchen = aggregate.tickets.find(
     (ticket) => ticket.kitchenId !== focusKitchenId,
@@ -1349,7 +1357,10 @@ export function getOrderDetailData(
   const syncTrail = syncRepository
     ? buildSyncTrail(syncRepository.listSyncExceptionsForOrder(orderId))
     : [];
-  const localCancellation = toLocalCancellationPresentation(aggregate.order);
+  const localCancellation = toLocalCancellationPresentation(
+    aggregate.order,
+    kitchens,
+  );
   const itemStatuses = buildItemExternalStatuses(syncException, aggregate);
   const ticketStatusesByKitchenId = buildOperationalTicketStatuses(
     aggregate,

@@ -20,7 +20,14 @@ Phase 1 of the live rollout now adds a real external sync boundary for **Anota A
 
 ## Core Behavior
 
-- Two kitchens: `Kitchen 1` and `Kitchen 2`
+- Kitchens are real SQLite entities with:
+  - UUID `id` used by tickets, items, board, catalog mappings, and protected routes
+  - unique `slug` used as a technical alias and legacy bridge
+  - station PIN stored in the database instead of environment-backed per-kitchen secrets
+  - activation status `draft` or `active`
+- The seeded legacy operation still starts with two active kitchens:
+  - `Cozinha 1`
+  - `Cozinha 2`
 - Internal `menu item -> kitchen` mapping stored in SQLite
 - Automatic order split into kitchen tickets
 - Main Kanban board grouped by kitchen and ticket status
@@ -30,12 +37,17 @@ Phase 1 of the live rollout now adds a real external sync boundary for **Anota A
   - post-import external changes
   - external cancellations
   - technical ingestion failures
-- Area-based access entry at `/access` with environment-backed PINs for `Kitchen 1`, `Kitchen 2`, and `Salão`
+- Area-based access entry at `/access` with:
+  - dynamic kitchen list loaded from active kitchens in SQLite
+  - station authentication against the kitchen PIN stored in SQLite
+  - environment-backed elevated PINs only for `manager` / `admin`
+  - environment-backed `Salão` PIN
 - Protected operational pages redirect unauthenticated devices to `/access`
 - Wrong-area page access is canonicalized server-side:
-  - kitchen sessions stay on `/` or `/orders/[orderId]?kitchen=<their-kitchen>`
+  - kitchen sessions stay on `/` or `/orders/[orderId]?kitchen=<their-kitchen-uuid>`
   - salão sessions stay on `/salon`
-- `/catalog` is available to `Kitchen 1` and `Kitchen 2` for catalog mapping maintenance; salão sessions are redirected back to `/salon`
+- `/catalog` is available to active kitchen sessions; salão sessions are redirected back to `/salon`
+- `/kitchens` is the protected kitchen-management surface for `manager` / `admin`
 - Fast operational actions:
   - start kitchen
   - mark item in preparation
@@ -75,9 +87,12 @@ The code is intentionally split into four layers:
 - `src/application`
   - use-case orchestration
   - production read models
+  - area-access policy backed by the kitchen repository instead of fixed kitchen literals
+  - kitchen management workflow for create, update, PIN configuration, and activation
   - sync orchestration, mutation services, and exception presentation
 - `src/infrastructure`
   - SQLite connection and repository
+  - migration from legacy `kitchen-1` / `kitchen-2` rows to UUID kitchens
   - mock provider adapter
   - Anota AI adapter and provider factory
 - `app` and `src/components`
@@ -127,7 +142,7 @@ Runtime contract for live mode:
 
 Catalog maintenance:
 
-- `/catalog`, `/api/catalog/mappings`, and `/api/catalog/provider-pull` are available to kitchen sessions (`kitchen-1`, `kitchen-2`)
+- `/catalog`, `/api/catalog/mappings`, and `/api/catalog/provider-pull` are available to active kitchen sessions
 - salão sessions remain blocked from catalog maintenance surfaces and are redirected or rejected by the access matrix
 - the live adapter still depends on explicit local `menu item -> kitchen` mappings, which can now be maintained from the kitchen-facing catalog surface
 - the provider pull still reads the provider catalog directly; for Anota AI it uses the category export endpoint on `api-menu.anota.ai`
@@ -153,9 +168,16 @@ Override it with `BISTRO_DATABASE_PATH` when you need an isolated file for QA, E
 On startup it will:
 
 1. create tables if needed
-2. seed kitchens
-3. in `mock` mode, seed demo menu item mappings and import demo orders through the mock provider adapter
-4. in `mock` mode, apply demo operational scenarios and demo sync exceptions for acceptance coverage
+2. migrate legacy fixed kitchens to UUID-based operational kitchens when needed
+3. seed the default active kitchens if the database is empty
+4. in `mock` mode, seed demo menu item mappings and import demo orders through the mock provider adapter
+5. in `mock` mode, apply demo operational scenarios and demo sync exceptions for acceptance coverage
+
+Legacy PIN bootstrap:
+
+- `BISTRO_ACCESS_PIN_KITCHEN_1` and `BISTRO_ACCESS_PIN_KITCHEN_2` are no longer required at runtime.
+- They are only read during the first database creation or a legacy migration, to initialize the seeded stations for `kitchen-1` and `kitchen-2`.
+- After that, station access depends on the PIN hash stored in SQLite and can be changed from `/kitchens`.
 
 Boot behavior by provider mode:
 
@@ -168,8 +190,11 @@ Boot behavior by provider mode:
   - protected kitchen sync board
 - `/access`
   - area selection, PIN entry, and area session bootstrap
-- `/orders/[orderId]?kitchen=kitchen-1`
+- `/kitchens`
+  - protected manager/admin kitchen registry with draft activation flow
+- `/orders/[orderId]?kitchen=<kitchen-uuid>`
   - protected full-screen order detail focused on the authenticated kitchen
+  - `kitchen-1` / `kitchen-2` slugs are still accepted as input aliases during migration
 - `/salon`
   - protected read-only salão summary
 - `/catalog`
@@ -225,8 +250,10 @@ http://localhost:3000/access
 
 Notes:
 
-- `/access` shows a configuration warning and `POST /api/access/session` returns `503` until the access env vars above are present.
+- `/access` shows a configuration warning and `POST /api/access/session` returns `503` until the required access env vars above are present.
+- Kitchen station PINs are managed in SQLite. The `.env` kitchen PIN values are optional bootstrap inputs only.
 - Operational pages now enforce the area session in the App Router itself, so the intended operator flow starts at `/access` even in local development.
+- New kitchens created from `/kitchens` stay in `draft` until a `manager` or `admin` sets a station PIN and activates them.
 
 If you want to exercise the Phase 1 live adapter locally, create `.env.local` with the real-integration contract before booting the app:
 
@@ -273,9 +300,9 @@ Run the container with the minimum access-session contract:
 ```bash
 docker run --rm -p 3000:3000 \
   -e BISTRO_ACCESS_SESSION_SECRET=replace-with-a-long-random-secret \
-  -e BISTRO_ACCESS_PIN_KITCHEN_1=1111 \
-  -e BISTRO_ACCESS_PIN_KITCHEN_2=2222 \
   -e BISTRO_ACCESS_PIN_SALON=3333 \
+  -e BISTRO_ACCESS_PIN_MANAGER=4444 \
+  -e BISTRO_ACCESS_PIN_ADMIN=9999 \
   bistro-orders-manager
 ```
 
@@ -284,6 +311,7 @@ Container notes:
 - the image uses the Next.js standalone output
 - the default provider mode inside the container is `mock`
 - SQLite persists at `/app/data/bistro-production.sqlite` unless `BISTRO_DATABASE_PATH` is overridden
+- `BISTRO_ACCESS_PIN_KITCHEN_1` and `BISTRO_ACCESS_PIN_KITCHEN_2` can still be passed on first boot if you want to override the seeded legacy station PINs during bootstrap or migration
 
 ### Docker Compose
 

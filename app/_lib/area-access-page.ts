@@ -1,7 +1,10 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
-import type { AreaAccessService } from "@/src/application/area-access-service";
+import type {
+  AreaAccessRepository,
+  AreaAccessService,
+} from "@/src/application/area-access-service";
 import {
   AreaAuthorizationError,
   createAreaAccessService,
@@ -19,12 +22,14 @@ import {
   loadAreaAccessRuntimeConfig,
   verifyAreaSessionValue,
 } from "@/src/infrastructure/area-session";
+import { getProductionRepository } from "@/src/infrastructure/sqlite";
 
 interface CookieStoreLike {
   get(name: string): { value: string } | undefined;
 }
 
 export interface AreaPageDependencies {
+  areaAccessRepository?: AreaAccessRepository;
   areaAccessService?: AreaAccessService;
   config?: AreaAccessRuntimeConfig;
   cookieStore?: CookieStoreLike;
@@ -114,7 +119,11 @@ function resolveAreaPageRuntime(dependencies: AreaPageDependencies): {
     return {
       areaAccessService:
         dependencies.areaAccessService ??
-        createAreaAccessService(config, () => now),
+        createAreaAccessService(
+          config,
+          dependencies.areaAccessRepository ?? getProductionRepository(),
+          () => now,
+        ),
       config,
       now,
     };

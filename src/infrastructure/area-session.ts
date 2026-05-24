@@ -2,10 +2,10 @@ import crypto from "node:crypto";
 import type { AreaAccessPolicyConfig } from "@/src/application/area-access-service";
 import {
   AREA_SESSION_VERSION,
-  areaIds,
   isAccessRole,
-  isAreaId,
   isElevatedAccessRole,
+  isKitchenAreaId,
+  SALON_AREA_ID,
   type AreaSession,
 } from "@/src/domain/area-access";
 
@@ -64,8 +64,6 @@ export function loadAreaAccessRuntimeConfig(
     env,
     "BISTRO_ACCESS_SESSION_SECRET",
   );
-  const kitchen1Pin = readRequiredEnv(env, "BISTRO_ACCESS_PIN_KITCHEN_1");
-  const kitchen2Pin = readRequiredEnv(env, "BISTRO_ACCESS_PIN_KITCHEN_2");
   const salonPin = readRequiredEnv(env, "BISTRO_ACCESS_PIN_SALON");
   const managerPin = readOptionalEnv(env, "BISTRO_ACCESS_PIN_MANAGER");
   const adminPin = readOptionalEnv(env, "BISTRO_ACCESS_PIN_ADMIN");
@@ -81,11 +79,7 @@ export function loadAreaAccessRuntimeConfig(
       admin: adminPin,
       manager: managerPin,
     },
-    pins: {
-      "kitchen-1": kitchen1Pin,
-      "kitchen-2": kitchen2Pin,
-      salon: salonPin,
-    },
+    salonPin,
     renewalWindowMs: Math.floor(sessionTtlMs * SESSION_RENEWAL_WINDOW_RATIO),
     renewalWindowRatio: SESSION_RENEWAL_WINDOW_RATIO,
     secureCookies: env.NODE_ENV !== "development",
@@ -414,7 +408,7 @@ function parseAreaSession(value: unknown):
 
   if (
     typeof areaId !== "string" ||
-    !isAreaId(areaId) ||
+    !isKnownAreaSessionId(areaId) ||
     typeof issuedAt !== "string" ||
     typeof expiresAt !== "string" ||
     !role ||
@@ -444,12 +438,12 @@ function normalizeSessionAllowedAreaIds(
   areaId: unknown,
   value: unknown,
 ) {
-  if (typeof areaId !== "string" || !isAreaId(areaId) || !role) {
+  if (typeof areaId !== "string" || !isKnownAreaSessionId(areaId) || !role) {
     return null;
   }
 
   if (typeof value === "undefined") {
-    return isElevatedAccessRole(role) ? [...areaIds] : [areaId];
+    return [areaId];
   }
 
   if (!Array.isArray(value)) {
@@ -459,7 +453,7 @@ function normalizeSessionAllowedAreaIds(
   const allowedAreaIds: AreaSession["allowedAreaIds"] = [];
 
   for (const candidate of value) {
-    if (typeof candidate !== "string" || !isAreaId(candidate)) {
+    if (typeof candidate !== "string" || !isKnownAreaSessionId(candidate)) {
       return null;
     }
 
@@ -477,6 +471,10 @@ function normalizeSessionAllowedAreaIds(
   }
 
   return allowedAreaIds;
+}
+
+function isKnownAreaSessionId(value: string) {
+  return value === SALON_AREA_ID || isKitchenAreaId(value);
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

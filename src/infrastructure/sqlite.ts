@@ -9,10 +9,11 @@ import type {
   ProductionRepository,
   ProviderSyncRepository,
 } from "@/src/application/ports";
+import type { AreaAccessRepository } from "@/src/application/area-access-service";
 import type { CatalogMappingRepository } from "@/src/application/catalog-mapping-service";
+import type { KitchenManagementRepository } from "@/src/application/kitchen-management-service";
 import { syncOrders } from "@/src/application/order-sync-service";
 import {
-  kitchens,
   type Kitchen,
   type KitchenId,
   type KitchenTicketRecord,
@@ -43,12 +44,19 @@ import {
   createMockOrderProvider,
   listMockKitchenMappings,
 } from "@/src/infrastructure/mock-order-provider";
+import {
+  getDefaultOperationalKitchenByReference,
+  getLegacyOperationalKitchenSeedByLegacyId,
+  legacyOperationalKitchenSeeds,
+} from "@/src/infrastructure/kitchen-seeds";
 import { parseOrderSyncProviderMode } from "@/src/infrastructure/order-provider-factory";
 
 type SqliteDatabase = InstanceType<typeof BetterSqlite3>;
 export type SqliteProductionRepository = ProductionRepository &
   ProviderSyncRepository &
-  CatalogMappingRepository;
+  CatalogMappingRepository &
+  KitchenManagementRepository &
+  AreaAccessRepository;
 
 export interface ProviderEventRow {
   id: string;
@@ -153,12 +161,73 @@ function createDatabase(databasePath: string) {
   return db;
 }
 
+function hashStationPin(pin: string) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derivedKey = crypto
+    .scryptSync(pin, salt, 64)
+    .toString("hex");
+
+  return `scrypt:${salt}:${derivedKey}`;
+}
+
+function verifyStationPin(pin: string, storedHash: string | null) {
+  if (!storedHash) {
+    return false;
+  }
+
+  const [algorithm, salt, storedDigest] = storedHash.split(":");
+
+  if (
+    algorithm !== "scrypt" ||
+    !salt ||
+    !storedDigest ||
+    storedDigest.length === 0
+  ) {
+    return false;
+  }
+
+  const derivedKey = crypto
+    .scryptSync(pin, salt, 64)
+    .toString("hex");
+  const expectedBuffer = Buffer.from(storedDigest, "hex");
+  const receivedBuffer = Buffer.from(derivedKey, "hex");
+
+  if (expectedBuffer.length !== receivedBuffer.length) {
+    return false;
+  }
+
+  return crypto.timingSafeEqual(expectedBuffer, receivedBuffer);
+}
+
+function isUuidLike(value: string) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+    value,
+  );
+}
+
+function normalizeKitchenSlug(value: string) {
+  return value
+    .trim()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 function migrate(db: SqliteDatabase) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS kitchens (
       id TEXT PRIMARY KEY,
+      slug TEXT NOT NULL UNIQUE,
       name TEXT NOT NULL,
-      description TEXT NOT NULL
+      description TEXT NOT NULL,
+      activation_status TEXT NOT NULL DEFAULT 'active' CHECK(activation_status IN ('active', 'draft')),
+      station_pin_hash TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT,
+      created_by_area_id TEXT,
+      created_by_role TEXT
     );
 
     CREATE TABLE IF NOT EXISTS menu_item_kitchen_mappings (
@@ -303,6 +372,7 @@ function migrate(db: SqliteDatabase) {
   ensureProviderMappingColumns(db);
   ensureProviderCatalogItemColumns(db);
   ensureOrderMetadataColumns(db);
+  ensureKitchenManagementColumns(db);
   ensureKitchenTicketMetadataColumns(db);
   ensureOrderItemMetadataColumns(db);
 }
@@ -442,6 +512,656 @@ function ensureOrderMetadataColumns(db: SqliteDatabase) {
       ADD COLUMN waiter_name TEXT
     `);
   }
+}
+
+function ensureKitchenManagementColumns(db: SqliteDatabase) {
+  const columns = db
+    .prepare("PRAGMA table_info(kitchens)")
+    .all() as Array<{ name: string }>;
+  const hasActivationStatus = columns.some(
+    (column) => column.name === "activation_status",
+  );
+  const hasSlug = columns.some((column) => column.name === "slug");
+  const hasStationPinHash = columns.some(
+    (column) => column.name === "station_pin_hash",
+  );
+  const hasCreatedAt = columns.some((column) => column.name === "created_at");
+  const hasUpdatedAt = columns.some((column) => column.name === "updated_at");
+  const hasCreatedByAreaId = columns.some(
+    (column) => column.name === "created_by_area_id",
+  );
+  const hasCreatedByRole = columns.some(
+    (column) => column.name === "created_by_role",
+  );
+
+  if (
+    !hasSlug ||
+    !hasStationPinHash ||
+    !hasActivationStatus ||
+    !hasCreatedAt ||
+    !hasUpdatedAt ||
+    !hasCreatedByAreaId ||
+    !hasCreatedByRole
+  ) {
+    rebuildKitchenSchema(db, columns);
+  } else {
+    importManagedKitchenRowsIntoKitchens(db);
+    db.exec(`
+      UPDATE kitchens
+      SET
+        activation_status = COALESCE(activation_status, 'active'),
+        created_at = COALESCE(created_at, updated_at, '2026-05-24T00:00:00.000Z'),
+        updated_at = COALESCE(updated_at, created_at, '2026-05-24T00:00:00.000Z')
+    `);
+    backfillDefaultOperationalKitchenPins(db);
+  }
+
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_kitchens_slug
+      ON kitchens(slug);
+  `);
+}
+
+interface LegacyKitchenRow {
+  activationStatus: "active" | "draft";
+  createdAt: string | null;
+  createdByAreaId: string | null;
+  createdByRole: string | null;
+  description: string;
+  id: string;
+  name: string;
+  stationPinHash?: string | null;
+  updatedAt: string | null;
+}
+
+interface NormalizedKitchenRow {
+  activationStatus: "active" | "draft";
+  aliases: string[];
+  createdAt: string;
+  createdByAreaId: string | null;
+  createdByRole: string | null;
+  description: string;
+  id: string;
+  name: string;
+  slug: string;
+  stationPinHash: string | null;
+  updatedAt: string;
+}
+
+function rebuildKitchenSchema(
+  db: SqliteDatabase,
+  columns: Array<{ name: string }>,
+) {
+  const timestampFallback = "2026-05-24T00:00:00.000Z";
+  const hasLegacyColumn = (columnName: string) =>
+    columns.some((column) => column.name === columnName);
+  const kitchenTicketColumns = db
+    .prepare("PRAGMA table_info(kitchen_tickets)")
+    .all() as Array<{ name: string }>;
+  const hasKitchenTicketColumn = (columnName: string) =>
+    kitchenTicketColumns.some((column) => column.name === columnName);
+  const orderItemColumns = db
+    .prepare("PRAGMA table_info(order_items)")
+    .all() as Array<{ name: string }>;
+  const hasOrderItemColumn = (columnName: string) =>
+    orderItemColumns.some((column) => column.name === columnName);
+  const legacyRows = db
+    .prepare(
+      `
+        SELECT
+          id,
+          name,
+          description,
+          ${hasLegacyColumn("activation_status") ? "activation_status" : "'active'"} as activationStatus,
+          ${hasLegacyColumn("created_at") ? "created_at" : "NULL"} as createdAt,
+          ${hasLegacyColumn("updated_at") ? "updated_at" : "NULL"} as updatedAt,
+          ${hasLegacyColumn("created_by_area_id") ? "created_by_area_id" : "NULL"} as createdByAreaId,
+          ${hasLegacyColumn("created_by_role") ? "created_by_role" : "NULL"} as createdByRole,
+          NULL as stationPinHash
+        FROM kitchens
+      `,
+    )
+    .all() as LegacyKitchenRow[];
+  const normalizedRows = normalizeKitchenRows({
+    managedRows: readManagedKitchenRows(db),
+    rows: legacyRows,
+    timestampFallback,
+  });
+  const aliasToKitchenId = buildKitchenAliasLookup(normalizedRows);
+  const knownKitchenIds = new Set(normalizedRows.map((row) => row.id));
+  const mappingRows = db
+    .prepare(
+      `
+        SELECT
+          menu_item_id as menuItemId,
+          menu_item_name as menuItemName,
+          kitchen_id as kitchenId,
+          provider_catalog_id as providerCatalogId,
+          provider_item_id as providerItemId,
+          provider_external_id as providerExternalId
+        FROM menu_item_kitchen_mappings
+      `,
+    )
+    .all() as Array<{
+    kitchenId: string;
+    menuItemId: string;
+    menuItemName: string;
+    providerCatalogId?: string | null;
+    providerExternalId?: string | null;
+    providerItemId?: string | null;
+  }>;
+  const ticketRows = db
+    .prepare(
+      `
+        SELECT
+          id,
+          order_id as orderId,
+          kitchen_id as kitchenId,
+          ${hasKitchenTicketColumn("started_at") ? "started_at" : "NULL"} as startedAt,
+          created_at as createdAt,
+          updated_at as updatedAt
+        FROM kitchen_tickets
+      `,
+    )
+    .all() as Array<{
+    createdAt: string;
+    id: string;
+    kitchenId: string;
+    orderId: string;
+    startedAt: string | null;
+    updatedAt: string;
+  }>;
+  const itemRows = db
+    .prepare(
+      `
+        SELECT
+          id,
+          order_id as orderId,
+          external_item_id as externalItemId,
+          menu_item_id as menuItemId,
+          name,
+          quantity,
+          notes,
+          kitchen_id as kitchenId,
+          status,
+          ${hasOrderItemColumn("provider_added_at") ? "provider_added_at" : "NULL"} as providerAddedAt,
+          ${hasOrderItemColumn("provider_removed_at") ? "provider_removed_at" : "NULL"} as providerRemovedAt,
+          created_at as createdAt,
+          updated_at as updatedAt
+        FROM order_items
+      `,
+    )
+    .all() as Array<{
+    createdAt: string;
+    externalItemId: string;
+    id: string;
+    kitchenId: string;
+    menuItemId: string;
+    name: string;
+    notes: string | null;
+    orderId: string;
+    providerAddedAt: string | null;
+    providerRemovedAt: string | null;
+    quantity: number;
+    status: string;
+    updatedAt: string;
+  }>;
+
+  db.exec("PRAGMA foreign_keys = OFF");
+
+  const rebuild = db.transaction(() => {
+    db.exec(`
+      CREATE TABLE kitchens_new (
+        id TEXT PRIMARY KEY,
+        slug TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        activation_status TEXT NOT NULL DEFAULT 'active' CHECK(activation_status IN ('active', 'draft')),
+        station_pin_hash TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        created_by_area_id TEXT,
+        created_by_role TEXT
+      );
+
+      CREATE TABLE menu_item_kitchen_mappings_new (
+        menu_item_id TEXT PRIMARY KEY,
+        menu_item_name TEXT NOT NULL,
+        kitchen_id TEXT NOT NULL REFERENCES kitchens_new(id),
+        provider_catalog_id TEXT,
+        provider_item_id TEXT,
+        provider_external_id TEXT
+      );
+
+      CREATE TABLE kitchen_tickets_new (
+        id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+        kitchen_id TEXT NOT NULL REFERENCES kitchens_new(id),
+        started_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(order_id, kitchen_id)
+      );
+
+      CREATE TABLE order_items_new (
+        id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+        external_item_id TEXT NOT NULL,
+        menu_item_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        quantity INTEGER NOT NULL,
+        notes TEXT,
+        kitchen_id TEXT NOT NULL REFERENCES kitchens_new(id),
+        status TEXT NOT NULL CHECK(status IN ('new', 'in_preparation', 'ready')),
+        provider_added_at TEXT,
+        provider_removed_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(order_id, external_item_id)
+      );
+    `);
+
+    const insertKitchen = db.prepare(`
+      INSERT INTO kitchens_new (
+        id,
+        slug,
+        name,
+        description,
+        activation_status,
+        station_pin_hash,
+        created_at,
+        updated_at,
+        created_by_area_id,
+        created_by_role
+      )
+      VALUES (
+        @id,
+        @slug,
+        @name,
+        @description,
+        @activationStatus,
+        @stationPinHash,
+        @createdAt,
+        @updatedAt,
+        @createdByAreaId,
+        @createdByRole
+      )
+    `);
+    const insertMapping = db.prepare(`
+      INSERT INTO menu_item_kitchen_mappings_new (
+        menu_item_id,
+        menu_item_name,
+        kitchen_id,
+        provider_catalog_id,
+        provider_item_id,
+        provider_external_id
+      )
+      VALUES (
+        @menuItemId,
+        @menuItemName,
+        @kitchenId,
+        @providerCatalogId,
+        @providerItemId,
+        @providerExternalId
+      )
+    `);
+    const insertTicket = db.prepare(`
+      INSERT INTO kitchen_tickets_new (
+        id,
+        order_id,
+        kitchen_id,
+        started_at,
+        created_at,
+        updated_at
+      )
+      VALUES (
+        @id,
+        @orderId,
+        @kitchenId,
+        @startedAt,
+        @createdAt,
+        @updatedAt
+      )
+    `);
+    const insertItem = db.prepare(`
+      INSERT INTO order_items_new (
+        id,
+        order_id,
+        external_item_id,
+        menu_item_id,
+        name,
+        quantity,
+        notes,
+        kitchen_id,
+        status,
+        provider_added_at,
+        provider_removed_at,
+        created_at,
+        updated_at
+      )
+      VALUES (
+        @id,
+        @orderId,
+        @externalItemId,
+        @menuItemId,
+        @name,
+        @quantity,
+        @notes,
+        @kitchenId,
+        @status,
+        @providerAddedAt,
+        @providerRemovedAt,
+        @createdAt,
+        @updatedAt
+      )
+    `);
+
+    for (const row of normalizedRows) {
+      insertKitchen.run(row);
+    }
+
+    for (const row of mappingRows) {
+      insertMapping.run({
+        ...row,
+        kitchenId: resolveMigratedKitchenId({
+          aliasToKitchenId,
+          knownKitchenIds,
+          reference: row.kitchenId,
+        }),
+        providerCatalogId: row.providerCatalogId ?? null,
+        providerItemId: row.providerItemId ?? null,
+        providerExternalId: row.providerExternalId ?? null,
+      });
+    }
+
+    for (const row of ticketRows) {
+      insertTicket.run({
+        ...row,
+        id: `${row.orderId}__${resolveMigratedKitchenId({
+          aliasToKitchenId,
+          knownKitchenIds,
+          reference: row.kitchenId,
+        })}`,
+        kitchenId: resolveMigratedKitchenId({
+          aliasToKitchenId,
+          knownKitchenIds,
+          reference: row.kitchenId,
+        }),
+      });
+    }
+
+    for (const row of itemRows) {
+      insertItem.run({
+        ...row,
+        kitchenId: resolveMigratedKitchenId({
+          aliasToKitchenId,
+          knownKitchenIds,
+          reference: row.kitchenId,
+        }),
+      });
+    }
+
+    db.exec(`
+      DROP TABLE menu_item_kitchen_mappings;
+      ALTER TABLE menu_item_kitchen_mappings_new RENAME TO menu_item_kitchen_mappings;
+      DROP TABLE kitchen_tickets;
+      ALTER TABLE kitchen_tickets_new RENAME TO kitchen_tickets;
+      DROP TABLE order_items;
+      ALTER TABLE order_items_new RENAME TO order_items;
+      DROP TABLE kitchens;
+      ALTER TABLE kitchens_new RENAME TO kitchens;
+      DROP TABLE IF EXISTS managed_kitchens;
+    `);
+  });
+
+  try {
+    rebuild();
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON");
+  }
+}
+
+function readManagedKitchenRows(db: SqliteDatabase) {
+  const managedKitchenTable = db
+    .prepare(
+      `
+        SELECT name
+        FROM sqlite_master
+        WHERE type = 'table' AND name = 'managed_kitchens'
+      `,
+    )
+    .get() as { name: string } | undefined;
+
+  if (!managedKitchenTable) {
+    return [] as Array<LegacyKitchenRow & { slug: string }>;
+  }
+
+  return db
+    .prepare(
+      `
+        SELECT
+          id,
+          name,
+          description,
+          'draft' as activationStatus,
+          created_at as createdAt,
+          updated_at as updatedAt,
+          created_by_area_id as createdByAreaId,
+          created_by_role as createdByRole,
+          slug,
+          NULL as stationPinHash
+        FROM managed_kitchens
+      `,
+    )
+    .all() as Array<LegacyKitchenRow & { slug: string }>;
+}
+
+function importManagedKitchenRowsIntoKitchens(db: SqliteDatabase) {
+  const managedRows = readManagedKitchenRows(db);
+
+  if (managedRows.length === 0) {
+    return;
+  }
+
+  const existingSlugs = new Set(
+    (
+      db.prepare(`SELECT slug FROM kitchens`).all() as Array<{ slug: string }>
+    ).map((row) => row.slug),
+  );
+  const insertKitchen = db.prepare(`
+    INSERT INTO kitchens (
+      id,
+      slug,
+      name,
+      description,
+      activation_status,
+      station_pin_hash,
+      created_at,
+      updated_at,
+      created_by_area_id,
+      created_by_role
+    )
+    VALUES (
+      @id,
+      @slug,
+      @name,
+      @description,
+      @activationStatus,
+      NULL,
+      @createdAt,
+      @updatedAt,
+      @createdByAreaId,
+      @createdByRole
+    )
+    ON CONFLICT(id) DO NOTHING
+  `);
+
+  for (const row of managedRows) {
+    if (existingSlugs.has(row.slug)) {
+      continue;
+    }
+
+    insertKitchen.run({
+      activationStatus: "draft",
+      createdAt: row.createdAt ?? row.updatedAt ?? "2026-05-24T00:00:00.000Z",
+      createdByAreaId: row.createdByAreaId,
+      createdByRole: row.createdByRole,
+      description: row.description,
+      id: isUuidLike(row.id) ? row.id : crypto.randomUUID(),
+      name: row.name,
+      slug: row.slug,
+      updatedAt: row.updatedAt ?? row.createdAt ?? "2026-05-24T00:00:00.000Z",
+    });
+  }
+
+  db.exec(`DROP TABLE IF EXISTS managed_kitchens`);
+}
+
+function backfillDefaultOperationalKitchenPins(db: SqliteDatabase) {
+  const updatePin = db.prepare(`
+    UPDATE kitchens
+    SET
+      slug = COALESCE(NULLIF(slug, ''), @slug),
+      name = COALESCE(NULLIF(name, ''), @name),
+      description = COALESCE(NULLIF(description, ''), @description),
+      station_pin_hash = COALESCE(station_pin_hash, @stationPinHash),
+      activation_status = 'active'
+    WHERE id = @id OR slug = @slug
+  `);
+
+  for (const kitchen of legacyOperationalKitchenSeeds) {
+    updatePin.run({
+      description: kitchen.description,
+      id: kitchen.id,
+      name: kitchen.name,
+      slug: kitchen.slug,
+      stationPinHash: hashStationPin(resolveLegacySeedPin(kitchen.legacyId)),
+    });
+  }
+}
+
+function normalizeKitchenRows({
+  managedRows,
+  rows,
+  timestampFallback,
+}: {
+  managedRows: Array<LegacyKitchenRow & { slug?: string }>;
+  rows: LegacyKitchenRow[];
+  timestampFallback: string;
+}) {
+  const normalizedRows: NormalizedKitchenRow[] = [];
+  const usedSlugs = new Set<string>();
+
+  for (const row of rows) {
+    const legacySeed = getLegacyOperationalKitchenSeedByLegacyId(row.id);
+    const createdAt = row.createdAt ?? row.updatedAt ?? timestampFallback;
+    const updatedAt = row.updatedAt ?? row.createdAt ?? timestampFallback;
+    const baseSlug = legacySeed?.slug ??
+      normalizeKitchenSlug(row.id) ??
+      normalizeKitchenSlug(row.name) ??
+      `kitchen-${normalizedRows.length + 1}`;
+    const slug = uniqueKitchenSlug(baseSlug, usedSlugs);
+    const id = legacySeed?.id ?? (isUuidLike(row.id) ? row.id : crypto.randomUUID());
+
+    normalizedRows.push({
+      activationStatus: row.activationStatus === "draft" ? "draft" : "active",
+      aliases: [row.id, slug, id].filter((value, index, values) => values.indexOf(value) === index),
+      createdAt,
+      createdByAreaId: row.createdByAreaId,
+      createdByRole: row.createdByRole,
+      description: row.description || legacySeed?.description || slug,
+      id,
+      name: row.name || legacySeed?.name || slug,
+      slug,
+      stationPinHash:
+        row.stationPinHash ??
+        (legacySeed ? hashStationPin(resolveLegacySeedPin(legacySeed.legacyId)) : null),
+      updatedAt,
+    });
+  }
+
+  for (const row of managedRows) {
+    const rowSlug = typeof row.slug === "string" ? row.slug : normalizeKitchenSlug(row.id);
+    const slug = uniqueKitchenSlug(rowSlug, usedSlugs);
+
+    if (normalizedRows.some((kitchen) => kitchen.slug === slug)) {
+      continue;
+    }
+
+    const createdAt = row.createdAt ?? row.updatedAt ?? timestampFallback;
+    const updatedAt = row.updatedAt ?? row.createdAt ?? timestampFallback;
+    const id = isUuidLike(row.id) ? row.id : crypto.randomUUID();
+
+    normalizedRows.push({
+      activationStatus: "draft",
+      aliases: [row.id, rowSlug, id].filter((value, index, values) => values.indexOf(value) === index),
+      createdAt,
+      createdByAreaId: row.createdByAreaId,
+      createdByRole: row.createdByRole,
+      description: row.description,
+      id,
+      name: row.name,
+      slug,
+      stationPinHash: null,
+      updatedAt,
+    });
+  }
+
+  return normalizedRows;
+}
+
+function buildKitchenAliasLookup(rows: NormalizedKitchenRow[]) {
+  const lookup = new Map<string, string>();
+
+  for (const row of rows) {
+    for (const alias of row.aliases) {
+      lookup.set(alias, row.id);
+    }
+  }
+
+  return lookup;
+}
+
+function resolveMigratedKitchenId({
+  aliasToKitchenId,
+  knownKitchenIds,
+  reference,
+}: {
+  aliasToKitchenId: Map<string, string>;
+  knownKitchenIds: Set<string>;
+  reference: string;
+}) {
+  return aliasToKitchenId.get(reference) ??
+    (knownKitchenIds.has(reference) ? reference : reference);
+}
+
+function uniqueKitchenSlug(baseSlug: string, usedSlugs: Set<string>) {
+  const normalizedBaseSlug = baseSlug.length > 0 ? baseSlug : "kitchen";
+  let candidate = normalizedBaseSlug;
+  let suffix = 2;
+
+  while (usedSlugs.has(candidate)) {
+    candidate = `${normalizedBaseSlug}-${suffix}`;
+    suffix += 1;
+  }
+
+  usedSlugs.add(candidate);
+
+  return candidate;
+}
+
+function resolveLegacySeedPin(legacyId: string) {
+  if (legacyId === "kitchen-1") {
+    return process.env.BISTRO_ACCESS_PIN_KITCHEN_1?.trim() ||
+      legacyOperationalKitchenSeeds[0].defaultStationPin;
+  }
+
+  if (legacyId === "kitchen-2") {
+    return process.env.BISTRO_ACCESS_PIN_KITCHEN_2?.trim() ||
+      legacyOperationalKitchenSeeds[1].defaultStationPin;
+  }
+
+  return getLegacyOperationalKitchenSeedByLegacyId(legacyId)?.defaultStationPin ?? "0000";
 }
 
 function ensureKitchenTicketMetadataColumns(db: SqliteDatabase) {
@@ -649,12 +1369,38 @@ function seedStaticData(
   db: SqliteDatabase,
   initialKitchenMappings: readonly MenuItemKitchenMapping[] = [],
 ) {
+  const seedTimestamp = "2026-05-01T00:00:00.000Z";
   const insertKitchen = db.prepare(`
-    INSERT INTO kitchens (id, name, description)
-    VALUES (@id, @name, @description)
+    INSERT INTO kitchens (
+      id,
+      slug,
+      name,
+      description,
+      activation_status,
+      station_pin_hash,
+      created_at,
+      updated_at,
+      created_by_area_id,
+      created_by_role
+    )
+    VALUES (
+      @id,
+      @slug,
+      @name,
+      @description,
+      'active',
+      @stationPinHash,
+      @createdAt,
+      @updatedAt,
+      NULL,
+      NULL
+    )
     ON CONFLICT(id) DO UPDATE SET
+      slug = excluded.slug,
       name = excluded.name,
-      description = excluded.description
+      description = excluded.description,
+      station_pin_hash = COALESCE(kitchens.station_pin_hash, excluded.station_pin_hash),
+      activation_status = 'active'
   `);
 
   const insertMapping = db.prepare(`
@@ -686,13 +1432,21 @@ function seedStaticData(
   `);
 
   const seed = db.transaction(() => {
-    for (const kitchen of kitchens) {
-      insertKitchen.run(kitchen);
+    for (const kitchen of legacyOperationalKitchenSeeds) {
+      insertKitchen.run({
+        ...kitchen,
+        createdAt: seedTimestamp,
+        stationPinHash: hashStationPin(resolveLegacySeedPin(kitchen.legacyId)),
+        updatedAt: seedTimestamp,
+      });
     }
 
     for (const mapping of initialKitchenMappings) {
       insertMapping.run({
         ...mapping,
+        kitchenId:
+          getDefaultOperationalKitchenByReference(mapping.kitchenId)?.id ??
+          mapping.kitchenId,
         providerItemId: mapping.providerItemId ?? null,
         providerExternalId: mapping.providerExternalId ?? null,
       });
@@ -910,7 +1664,124 @@ export function mapSyncExceptionRow(
   };
 }
 
+function mapKitchenManagementRow(
+  row: {
+    activationStatus: "active" | "draft";
+    createdAt: string | null;
+    createdByAreaId: string | null;
+    createdByRole: "manager" | "admin" | null;
+    description: string;
+    id: string;
+    name: string;
+    slug: string;
+    stationPinConfigured: number | boolean;
+    updatedAt: string | null;
+  },
+) {
+  return {
+    ...row,
+    stationPinConfigured: Boolean(row.stationPinConfigured),
+  };
+}
+
 function createProductionRepository(db: SqliteDatabase): SqliteProductionRepository {
+  const insertKitchenStatement = db.prepare(`
+    INSERT INTO kitchens (
+      id,
+      slug,
+      name,
+      description,
+      activation_status,
+      station_pin_hash,
+      created_at,
+      updated_at,
+      created_by_area_id,
+      created_by_role
+    )
+    VALUES (
+      @id,
+      @slug,
+      @name,
+      @description,
+      @activationStatus,
+      @stationPinHash,
+      @createdAt,
+      @updatedAt,
+      @createdByAreaId,
+      @createdByRole
+    )
+  `);
+  const updateKitchenStatement = db.prepare(`
+    UPDATE kitchens
+    SET
+      slug = @slug,
+      name = @name,
+      description = @description,
+      activation_status = @activationStatus,
+      station_pin_hash = COALESCE(@stationPinHash, station_pin_hash),
+      updated_at = @updatedAt,
+      created_by_area_id = COALESCE(@createdByAreaId, created_by_area_id),
+      created_by_role = COALESCE(@createdByRole, created_by_role)
+    WHERE id = @id
+  `);
+  const selectKitchenManagementById = db.prepare(`
+    SELECT
+      id,
+      slug,
+      name,
+      description,
+      activation_status as activationStatus,
+      CASE WHEN station_pin_hash IS NULL THEN 0 ELSE 1 END as stationPinConfigured,
+      created_at as createdAt,
+      updated_at as updatedAt,
+      created_by_area_id as createdByAreaId,
+      created_by_role as createdByRole
+    FROM kitchens
+    WHERE id = ?
+  `);
+  const selectAllKitchensForManagement = db.prepare(`
+    SELECT
+      id,
+      slug,
+      name,
+      description,
+      activation_status as activationStatus,
+      CASE WHEN station_pin_hash IS NULL THEN 0 ELSE 1 END as stationPinConfigured,
+      created_at as createdAt,
+      updated_at as updatedAt,
+      created_by_area_id as createdByAreaId,
+      created_by_role as createdByRole
+    FROM kitchens
+    ORDER BY
+      CASE activation_status
+        WHEN 'active' THEN 0
+        ELSE 1
+      END,
+      name ASC
+  `);
+  const selectActiveKitchenAreaByReference = db.prepare(`
+    SELECT
+      id,
+      slug,
+      name,
+      description
+    FROM kitchens
+    WHERE activation_status = 'active'
+      AND (id = @reference OR slug = @reference)
+    LIMIT 1
+  `);
+  const selectActiveKitchenStationHash = db.prepare(`
+    SELECT station_pin_hash as stationPinHash
+    FROM kitchens
+    WHERE id = ? AND activation_status = 'active'
+  `);
+  const selectKitchenIdByReference = db.prepare(`
+    SELECT id
+    FROM kitchens
+    WHERE id = @reference OR slug = @reference
+    LIMIT 1
+  `);
+
   const upsertKitchenMappingStatement = db.prepare(`
     INSERT INTO menu_item_kitchen_mappings (
       menu_item_id,
@@ -1697,17 +2568,106 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
 
   const runAtomicWork = db.transaction((work: () => unknown) => work());
 
+  function resolveKitchenIdReference(reference: string) {
+    const row = selectKitchenIdByReference.get({
+      reference,
+    }) as { id: string } | undefined;
+
+    return row?.id ?? getDefaultOperationalKitchenByReference(reference)?.id ?? reference;
+  }
+
   return {
     listKitchens() {
-      return db
-        .prepare(
-          `
-            SELECT id, name, description
-            FROM kitchens
-            ORDER BY id ASC
-          `,
-        )
-        .all() as Kitchen[];
+      return (
+        db
+          .prepare(
+            `
+              SELECT id, slug, name, description
+              FROM kitchens
+              WHERE activation_status = 'active'
+              ORDER BY name ASC
+            `,
+          )
+          .all() as Kitchen[]
+      );
+    },
+    listActiveKitchenAccessAreas() {
+      return (
+        selectAllKitchensForManagement.all() as Array<
+          Parameters<typeof mapKitchenManagementRow>[0]
+        >
+      )
+        .map(mapKitchenManagementRow)
+        .filter((kitchen) => kitchen.activationStatus === "active")
+        .map((kitchen) => ({
+          description: kitchen.description,
+          id: kitchen.id,
+          name: kitchen.name,
+          slug: kitchen.slug,
+        }));
+    },
+    resolveActiveKitchenAccessArea(reference) {
+      return selectActiveKitchenAreaByReference.get({
+        reference,
+      }) as
+        | {
+            description: string;
+            id: string;
+            name: string;
+            slug: string;
+          }
+        | undefined;
+    },
+    validateKitchenStationPin(kitchenId, pin) {
+      const row = selectActiveKitchenStationHash.get(
+        resolveKitchenIdReference(kitchenId),
+      ) as
+        | {
+            stationPinHash: string | null;
+          }
+        | undefined;
+
+      return verifyStationPin(pin, row?.stationPinHash ?? null);
+    },
+    listKitchensForManagement() {
+      return (
+        selectAllKitchensForManagement
+          .all() as Array<Parameters<typeof mapKitchenManagementRow>[0]>
+      ).map(mapKitchenManagementRow);
+    },
+    getKitchen(kitchenId) {
+      const row = selectKitchenManagementById.get(
+        resolveKitchenIdReference(kitchenId),
+      ) as
+        | Parameters<typeof mapKitchenManagementRow>[0]
+        | undefined;
+
+      return row ? mapKitchenManagementRow(row) : undefined;
+    },
+    createKitchen(kitchen) {
+      insertKitchenStatement.run({
+        ...kitchen,
+        stationPinHash: kitchen.stationPin
+          ? hashStationPin(kitchen.stationPin)
+          : null,
+      });
+
+      return this.getKitchen(kitchen.id)!;
+    },
+    updateKitchen(kitchen) {
+      const result = updateKitchenStatement.run({
+        ...kitchen,
+        id: resolveKitchenIdReference(kitchen.id),
+        stationPinHash: kitchen.stationPin
+          ? hashStationPin(kitchen.stationPin)
+          : null,
+      });
+
+      if (result.changes === 0) {
+        throw new Error(`Kitchen "${kitchen.id}" not found`);
+      }
+
+      return this.getKitchen(kitchen.id)!;
     },
     listKitchenMappings() {
       return db
@@ -1728,6 +2688,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
     upsertKitchenMapping(mapping) {
       upsertKitchenMappingStatement.run({
         ...mapping,
+        kitchenId: resolveKitchenIdReference(mapping.kitchenId),
         providerItemId: mapping.providerItemId ?? null,
         providerExternalId: mapping.providerExternalId ?? null,
       });
@@ -1863,6 +2824,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
       return this.getOrderAggregate(orderId)!;
     },
     startKitchenTicket(orderId, kitchenId) {
+      const resolvedKitchenId = resolveKitchenIdReference(kitchenId);
       const timestamp = new Date().toISOString();
       db.prepare(
         `
@@ -1870,12 +2832,13 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
           SET started_at = COALESCE(started_at, ?), updated_at = ?
           WHERE order_id = ? AND kitchen_id = ?
         `,
-      ).run(timestamp, timestamp, orderId, kitchenId);
+      ).run(timestamp, timestamp, orderId, resolvedKitchenId);
 
-      touchTicketAndOrder(orderId, kitchenId);
+      touchTicketAndOrder(orderId, resolvedKitchenId);
       return this.getOrderAggregate(orderId)!;
     },
     completeKitchenTicket(orderId, kitchenId) {
+      const resolvedKitchenId = resolveKitchenIdReference(kitchenId);
       const timestamp = new Date().toISOString();
       db.prepare(
         `
@@ -1883,17 +2846,20 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
           SET started_at = COALESCE(started_at, ?), updated_at = ?
           WHERE order_id = ? AND kitchen_id = ?
         `,
-      ).run(timestamp, timestamp, orderId, kitchenId);
+      ).run(timestamp, timestamp, orderId, resolvedKitchenId);
       db.prepare(
         `
           UPDATE order_items
           SET status = 'ready', updated_at = ?
           WHERE order_id = ? AND kitchen_id = ? AND status != 'ready'
         `,
-      ).run(timestamp, orderId, kitchenId);
+      ).run(timestamp, orderId, resolvedKitchenId);
 
-      touchTicketAndOrder(orderId, kitchenId);
+      touchTicketAndOrder(orderId, resolvedKitchenId);
       return this.getOrderAggregate(orderId)!;
+    },
+    listManagedKitchens() {
+      return this.listKitchensForManagement();
     },
     recordInboundEvent(event) {
       const rowId = crypto.randomUUID();
@@ -2128,16 +3094,19 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
 }
 
 function seedDemoOperationalScenarios(repository: ProductionRepository) {
-  repository.startKitchenTicket("order_anota-102", "kitchen-1");
-  repository.completeKitchenTicket("order_anota-102", "kitchen-1");
-  repository.startKitchenTicket("order_anota-102", "kitchen-2");
+  const kitchen1Id = getDefaultOperationalKitchenByReference("kitchen-1")!.id;
+  const kitchen2Id = getDefaultOperationalKitchenByReference("kitchen-2")!.id;
 
-  repository.startKitchenTicket("order_anota-103", "kitchen-1");
-  repository.completeKitchenTicket("order_anota-103", "kitchen-1");
-  repository.startKitchenTicket("order_anota-103", "kitchen-2");
-  repository.completeKitchenTicket("order_anota-103", "kitchen-2");
+  repository.startKitchenTicket("order_anota-102", kitchen1Id);
+  repository.completeKitchenTicket("order_anota-102", kitchen1Id);
+  repository.startKitchenTicket("order_anota-102", kitchen2Id);
 
-  repository.startKitchenTicket("order_anota-104", "kitchen-1");
+  repository.startKitchenTicket("order_anota-103", kitchen1Id);
+  repository.completeKitchenTicket("order_anota-103", kitchen1Id);
+  repository.startKitchenTicket("order_anota-103", kitchen2Id);
+  repository.completeKitchenTicket("order_anota-103", kitchen2Id);
+
+  repository.startKitchenTicket("order_anota-104", kitchen1Id);
 }
 
 function seedDemoSyncExceptions(repository: SqliteProductionRepository) {

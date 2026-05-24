@@ -1,11 +1,6 @@
 import type { AccessRole, AreaId } from "@/src/domain/area-access";
 
-export const kitchens = [
-  { id: "kitchen-1", name: "Kitchen 1", description: "Drinks & Cold Line" },
-  { id: "kitchen-2", name: "Kitchen 2", description: "Bakery & Hot Line" },
-] as const;
-
-export type KitchenId = (typeof kitchens)[number]["id"];
+export type KitchenId = string;
 
 export const itemStatuses = ["new", "in_preparation", "ready"] as const;
 export type ItemStatus = (typeof itemStatuses)[number];
@@ -45,6 +40,7 @@ export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
 
 export interface Kitchen {
   id: KitchenId;
+  slug?: string;
   name: string;
   description: string;
 }
@@ -130,7 +126,27 @@ export function isLocallyCanceledOrder(
 }
 
 export function isKitchenId(value: string): value is KitchenId {
-  return kitchens.some((kitchen) => kitchen.id === value);
+  return value.trim().length > 0;
+}
+
+export function resolveKitchenReference<TKitchen extends Pick<Kitchen, "id" | "slug">>(
+  kitchens: readonly TKitchen[],
+  reference: string | null | undefined,
+) {
+  if (typeof reference !== "string") {
+    return undefined;
+  }
+
+  const normalizedReference = reference.trim();
+
+  if (normalizedReference.length === 0) {
+    return undefined;
+  }
+
+  return kitchens.find(
+    (kitchen) =>
+      kitchen.id === normalizedReference || kitchen.slug === normalizedReference,
+  );
 }
 
 export function deriveTicketStatus(

@@ -13,6 +13,7 @@ import type {
   ProviderCatalogItem,
   ProviderOrderSnapshot,
 } from "@/src/domain/provider-sync";
+import { defaultLegacyOperationalKitchenIds } from "@/src/infrastructure/kitchen-seeds";
 
 function minutesAgo(minutes: number) {
   return new Date(Date.now() - minutes * 60_000).toISOString();
@@ -22,70 +23,70 @@ const mockKitchenMappings: MenuItemKitchenMapping[] = [
   {
     menuItemId: "iced-coffee",
     menuItemName: "Café gelado",
-    kitchenId: "kitchen-1",
+    kitchenId: defaultLegacyOperationalKitchenIds.kitchen1,
     providerItemId: "mock-item-iced-coffee",
     providerExternalId: "iced-coffee",
   },
   {
     menuItemId: "orange-juice",
     menuItemName: "Suco de laranja",
-    kitchenId: "kitchen-1",
+    kitchenId: defaultLegacyOperationalKitchenIds.kitchen1,
     providerItemId: "mock-item-orange-juice",
     providerExternalId: "orange-juice",
   },
   {
     menuItemId: "cappuccino",
     menuItemName: "Cappuccino",
-    kitchenId: "kitchen-1",
+    kitchenId: defaultLegacyOperationalKitchenIds.kitchen1,
     providerItemId: "mock-item-cappuccino",
     providerExternalId: "cappuccino",
   },
   {
     menuItemId: "hibiscus-iced-tea",
     menuItemName: "Chá gelado de hibisco",
-    kitchenId: "kitchen-1",
+    kitchenId: defaultLegacyOperationalKitchenIds.kitchen1,
     providerItemId: "mock-item-hibiscus-iced-tea",
     providerExternalId: "hibiscus-iced-tea",
   },
   {
     menuItemId: "sparkling-water",
     menuItemName: "Água com gás",
-    kitchenId: "kitchen-1",
+    kitchenId: defaultLegacyOperationalKitchenIds.kitchen1,
     providerItemId: "mock-item-sparkling-water",
     providerExternalId: "sparkling-water",
   },
   {
     menuItemId: "croissant",
     menuItemName: "Croissant",
-    kitchenId: "kitchen-2",
+    kitchenId: defaultLegacyOperationalKitchenIds.kitchen2,
     providerItemId: "mock-item-croissant",
     providerExternalId: "croissant",
   },
   {
     menuItemId: "quiche-lorraine",
     menuItemName: "Quiche Lorraine",
-    kitchenId: "kitchen-2",
+    kitchenId: defaultLegacyOperationalKitchenIds.kitchen2,
     providerItemId: "mock-item-quiche-lorraine",
     providerExternalId: "quiche-lorraine",
   },
   {
     menuItemId: "pain-au-chocolat",
     menuItemName: "Pain au chocolat",
-    kitchenId: "kitchen-2",
+    kitchenId: defaultLegacyOperationalKitchenIds.kitchen2,
     providerItemId: "mock-item-pain-au-chocolat",
     providerExternalId: "pain-au-chocolat",
   },
   {
     menuItemId: "brownie",
     menuItemName: "Brownie",
-    kitchenId: "kitchen-2",
+    kitchenId: defaultLegacyOperationalKitchenIds.kitchen2,
     providerItemId: "mock-item-brownie",
     providerExternalId: "brownie",
   },
   {
     menuItemId: "ham-cheese-toast",
     menuItemName: "Tostado de presunto e queijo",
-    kitchenId: "kitchen-2",
+    kitchenId: defaultLegacyOperationalKitchenIds.kitchen2,
     providerItemId: "mock-item-ham-cheese-toast",
     providerExternalId: "ham-cheese-toast",
   },

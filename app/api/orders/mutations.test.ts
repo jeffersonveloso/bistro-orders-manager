@@ -12,7 +12,23 @@ import {
 import type { AreaSession } from "@/src/domain/area-access";
 import type { AreaAccessRuntimeConfig } from "@/src/infrastructure/area-session";
 import { signAreaSession } from "@/src/infrastructure/area-session";
+import { defaultLegacyOperationalKitchenIds } from "@/src/infrastructure/kitchen-seeds";
 import { createProductionTestContext } from "@/src/infrastructure/sqlite";
+
+const kitchen1Id = defaultLegacyOperationalKitchenIds.kitchen1;
+const kitchen2Id = defaultLegacyOperationalKitchenIds.kitchen2;
+
+function resolveKitchenTestId(kitchenId: string) {
+  if (kitchenId === "kitchen-1") {
+    return kitchen1Id;
+  }
+
+  if (kitchenId === "kitchen-2") {
+    return kitchen2Id;
+  }
+
+  return kitchenId;
+}
 
 function createRuntimeConfig(): AreaAccessRuntimeConfig {
   return {
@@ -130,7 +146,7 @@ function readKitchenTicketRow(
         WHERE order_id = ? AND kitchen_id = ?
       `,
     )
-    .get(orderId, kitchenId) as
+    .get(orderId, resolveKitchenTestId(kitchenId)) as
     | {
         startedAt: string | null;
         updatedAt: string;
@@ -363,7 +379,7 @@ describe("order mutation API handlers", () => {
       const itemsAfterStart =
         context.repository
           .getOrderAggregate("order_anota-101")
-          ?.items.filter((item) => item.kitchenId === "kitchen-1") ?? [];
+          ?.items.filter((item) => item.kitchenId === kitchen1Id) ?? [];
       expect(itemsAfterStart.every((item) => item.status === "new")).toBe(true);
 
       const completeResponse = handlePatchKitchenTicket(context.repository, {
@@ -376,7 +392,7 @@ describe("order mutation API handlers", () => {
       const completedItems =
         context.repository
           .getOrderAggregate("order_anota-101")
-          ?.items.filter((item) => item.kitchenId === "kitchen-1") ?? [];
+          ?.items.filter((item) => item.kitchenId === kitchen1Id) ?? [];
       expect(completedItems.every((item) => item.status === "ready")).toBe(true);
     } finally {
       context.close();
@@ -459,7 +475,7 @@ describe("order mutation API handlers", () => {
             WHERE order_id = ? AND kitchen_id = ?
           `,
         )
-        .run("order_anota-101", "kitchen-2");
+        .run("order_anota-101", kitchen2Id);
 
       const response = await handlePatchKitchenTicketRoute(
         createPatchRequest(
@@ -499,7 +515,7 @@ describe("protected order mutation routes", () => {
     const beforeStatuses =
       context.repository
         .getOrderAggregate(orderId)
-        ?.items.filter((item) => item.kitchenId === "kitchen-2")
+        ?.items.filter((item) => item.kitchenId === kitchen2Id)
         .map((item) => ({ id: item.id, status: item.status })) ?? [];
     const startSpy = vi.spyOn(context.repository, "startKitchenTicket");
 
@@ -529,7 +545,7 @@ describe("protected order mutation routes", () => {
       expect(
         context.repository
           .getOrderAggregate(orderId)
-          ?.items.filter((item) => item.kitchenId === "kitchen-2")
+          ?.items.filter((item) => item.kitchenId === kitchen2Id)
           .map((item) => ({ id: item.id, status: item.status })),
       ).toEqual(beforeStatuses);
     } finally {

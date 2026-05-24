@@ -1,8 +1,9 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
+import type { AccessAreaOption } from "@/src/application/area-access-service";
 import { AccessEntryForm, type AccessEntryNotice } from "@/src/components/access/access-entry-form";
-import { getCanonicalAreaPath, isAreaId, type AreaId } from "@/src/domain/area-access";
+import { getCanonicalAreaPath, SALON_AREA_ID, type AreaId } from "@/src/domain/area-access";
 import {
   areaAccessCookieName,
   AreaAccessConfigurationError,
@@ -10,6 +11,7 @@ import {
   loadAreaAccessRuntimeConfig,
   verifyAreaSessionValue,
 } from "@/src/infrastructure/area-session";
+import { getProductionRepository } from "@/src/infrastructure/sqlite";
 
 export const dynamic = "force-dynamic";
 
@@ -28,9 +30,11 @@ export default async function AccessPage({
   const next = readFirstSearchParam(resolvedSearchParams.next);
   const requestedArea = readFirstSearchParam(resolvedSearchParams.area);
   const explicitReason = readFirstSearchParam(resolvedSearchParams.reason);
-  const initialAreaId: AreaId | undefined = requestedArea && isAreaId(requestedArea)
-    ? requestedArea
-    : undefined;
+  const areas = buildAccessAreas();
+  const initialAreaId: AreaId | undefined = resolveInitialAreaId(
+    areas,
+    requestedArea,
+  );
   const switchMode = accessMode === "switch";
   const cookieStore = await cookies();
   const rawSessionValue = cookieStore.get(areaAccessCookieName)?.value;
@@ -63,6 +67,7 @@ export default async function AccessPage({
 
   return (
     <AccessEntryForm
+      areas={areas}
       initialAreaId={initialAreaId}
       initialNext={next}
       initialNotice={initialNotice}
@@ -139,4 +144,38 @@ function resolveSessionFailureNotice(
     default:
       return undefined;
   }
+}
+
+function buildAccessAreas(): AccessAreaOption[] {
+  return [
+    ...getProductionRepository().listActiveKitchenAccessAreas().map((kitchen) => ({
+      areaId: kitchen.id,
+      description: kitchen.description,
+      kind: "kitchen" as const,
+      label: kitchen.name,
+      routeLabel: "Board da cozinha",
+      slug: kitchen.slug,
+    })),
+    {
+      areaId: SALON_AREA_ID,
+      description: "Acompanhamento consolidado para atendimento e expedicao.",
+      kind: "salon" as const,
+      label: "Salao",
+      routeLabel: "Resumo do atendimento",
+      slug: SALON_AREA_ID,
+    },
+  ];
+}
+
+function resolveInitialAreaId(
+  areas: AccessAreaOption[],
+  requestedArea: string | undefined,
+) {
+  if (!requestedArea) {
+    return undefined;
+  }
+
+  return areas.find(
+    (area) => area.areaId === requestedArea || area.slug === requestedArea,
+  )?.areaId;
 }

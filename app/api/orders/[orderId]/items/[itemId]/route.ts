@@ -7,12 +7,9 @@ import {
   jsonNoStore,
   readJsonObject,
 } from "@/app/api/_lib/provider-sync-route";
+import { AreaAuthorizationError } from "@/src/application/area-access-service";
 import type { ProductionRepository } from "@/src/application/ports";
 import { setOrderItemStatus } from "@/src/application/production-service";
-import {
-  hasAreaAccess,
-  isElevatedAccessRole,
-} from "@/src/domain/area-access";
 import { itemStatuses } from "@/src/domain/production";
 import { getProductionRepository } from "@/src/infrastructure/sqlite";
 
@@ -88,7 +85,7 @@ export async function handlePatchOrderItemRoute(
 ) {
   return withKitchenArea(
     request,
-    async ({ kitchenId, session }) => {
+    async ({ areaAccessService, session }) => {
       const repository = dependencies.repository ?? getProductionRepository();
       const aggregate = repository.getOrderAggregate(orderId);
 
@@ -102,13 +99,14 @@ export async function handlePatchOrderItemRoute(
         return jsonNoStore("Order item not found", { status: 404 });
       }
 
-      const canManageRequestedKitchen =
-        item.kitchenId === kitchenId ||
-        (isElevatedAccessRole(session.role) &&
-          hasAreaAccess(session, item.kitchenId));
+      try {
+        areaAccessService.resolveFocusKitchen(session, item.kitchenId);
+      } catch (error) {
+        if (error instanceof AreaAuthorizationError) {
+          return forbiddenAreaResponse();
+        }
 
-      if (!canManageRequestedKitchen) {
-        return forbiddenAreaResponse();
+        throw error;
       }
 
       const bodyResult = await readJsonObject(request);

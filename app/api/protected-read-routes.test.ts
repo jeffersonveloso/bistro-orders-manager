@@ -11,7 +11,11 @@ import type {
 import type { AreaSession } from "@/src/domain/area-access";
 import type { AreaAccessRuntimeConfig } from "@/src/infrastructure/area-session";
 import { signAreaSession } from "@/src/infrastructure/area-session";
+import { defaultLegacyOperationalKitchenIds } from "@/src/infrastructure/kitchen-seeds";
 import { createProductionTestContext } from "@/src/infrastructure/sqlite";
+
+const kitchen1Id = defaultLegacyOperationalKitchenIds.kitchen1;
+const kitchen2Id = defaultLegacyOperationalKitchenIds.kitchen2;
 
 function createRuntimeConfig(): AreaAccessRuntimeConfig {
   return {
@@ -130,7 +134,7 @@ describe("protected production read routes", () => {
       const body = (await response.json()) as OrderDetailData;
 
       expect(response.status).toBe(200);
-      expect(body.focusKitchenId).toBe("kitchen-2");
+      expect(body.focusKitchenId).toBe(kitchen2Id);
     } finally {
       context.close();
     }
@@ -194,7 +198,7 @@ describe("protected production read routes", () => {
       const body = (await response.json()) as OrderDetailData;
 
       expect(response.status).toBe(200);
-      expect(body.focusKitchenId).toBe("kitchen-2");
+      expect(body.focusKitchenId).toBe(kitchen2Id);
     } finally {
       context.close();
     }
@@ -341,7 +345,7 @@ describe("protected production read routes", () => {
       );
       expect(
         board.kitchens
-          .find((kitchen) => kitchen.id === "kitchen-1")
+          .find((kitchen) => kitchen.id === kitchen1Id)
           ?.columns.flatMap((column) => column.tickets)
           .find((ticket) => ticket.orderId === "order_anota-101"),
       ).toEqual(
@@ -352,7 +356,7 @@ describe("protected production read routes", () => {
       );
       expect(detail).toEqual(
         expect.objectContaining({
-          focusKitchenId: "kitchen-1",
+          focusKitchenId: kitchen1Id,
           syncException: expect.objectContaining({
             label: "Mudança externa",
           }),

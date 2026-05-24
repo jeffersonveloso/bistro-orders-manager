@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { createAccessSession } from "@/e2e/support/access";
+import { testKitchenIds } from "@/src/test/kitchen-test-ids";
 
 test("exposes the seeded board and order contract through protected APIs", async ({
   request,
@@ -48,7 +49,7 @@ test("exposes the seeded board and order contract through protected APIs", async
   expect(detailResponse.ok()).toBe(true);
   const detail = await detailResponse.json();
 
-  expect(detail.focusKitchenId).toBe("kitchen-2");
+  expect(detail.focusKitchenId).toBe(testKitchenIds.kitchen2);
   expect(detail.focusTicketStatus).toBe("in_preparation");
   expect(detail.otherKitchen?.statusKey).toBe("ready");
   expect(detail.orderStatusKey).toBe("partially_ready");

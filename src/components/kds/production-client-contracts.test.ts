@@ -22,6 +22,7 @@ import {
 import { ReadyStatusRevertDialog } from "@/src/components/kds/ready-status-revert-dialog";
 import { SalonClient } from "@/src/components/kds/salon-client";
 import { createProductionTestContext } from "@/src/infrastructure/sqlite";
+import { testKitchenIds } from "@/src/test/kitchen-test-ids";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
@@ -144,7 +145,7 @@ describe("production client contracts", () => {
       const orderDetailData = getOrderDetailData(
         context.repository,
         "order_anota-101",
-        "kitchen-1",
+        testKitchenIds.kitchen1,
       );
 
       if (!orderDetailData) {
@@ -240,7 +241,7 @@ describe("production client contracts", () => {
       }
 
       const kitchenBoard = dashboardData.kitchens.find(
-        (kitchen) => kitchen.id === "kitchen-1",
+        (kitchen) => kitchen.id === testKitchenIds.kitchen1,
       );
       const hiddenNewColumn = kitchenBoard?.columns.find(
         (column) => column.status === "new",
@@ -266,14 +267,14 @@ describe("production client contracts", () => {
 
       const dashboardMarkup = renderClient(
         createElement(DashboardClient, {
-          activeKitchenId: "kitchen-1",
+          activeKitchenId: testKitchenIds.kitchen1,
           initialData: dashboardData,
         }),
       );
       const orderDetailMarkup = renderClient(
         createElement(OrderDetailClient, {
           initialData: orderDetailData,
-          kitchenId: "kitchen-1",
+          kitchenId: testKitchenIds.kitchen1,
           orderId: "order_anota-101",
         }),
       );
@@ -439,7 +440,7 @@ describe("production client contracts", () => {
       importProviderOrders: true,
     });
     const orderId = "order_anota-102";
-    const kitchenId = "kitchen-2";
+    const kitchenId = testKitchenIds.kitchen2;
 
     try {
       context.repository.openOrRefreshException({
@@ -471,8 +472,9 @@ describe("production client contracts", () => {
           activeKitchenId: kitchenId,
           canAcknowledgeSyncExceptions: true,
           canForceLocalCancel: true,
+          canManageKitchens: true,
           initialData: dashboardData,
-          managedKitchenIds: ["kitchen-1", "kitchen-2"],
+          managedKitchenIds: [testKitchenIds.kitchen1, testKitchenIds.kitchen2],
         }),
       );
       const orderDetailMarkup = renderClient(
@@ -482,7 +484,7 @@ describe("production client contracts", () => {
           focusKitchenId: kitchenId,
           initialData: orderDetailData,
           kitchenId,
-          managedKitchenIds: ["kitchen-1", "kitchen-2"],
+          managedKitchenIds: [testKitchenIds.kitchen1, testKitchenIds.kitchen2],
           orderId,
         }),
       );
@@ -507,6 +509,7 @@ describe("production client contracts", () => {
 
       expect(dashboardMarkup).toContain("Retirar do fluxo");
       expect(dashboardMarkup).toContain("Aplicar alteração");
+      expect(dashboardMarkup).toContain('data-testid="open-kitchens-action"');
       expect(orderDetailMarkup).toContain('data-testid="order-local-cancel-action"');
       expect(orderDetailMarkup).toContain('data-testid="order-sync-apply-action"');
       expect(orderDetailMarkup).toContain("Operar esta cozinha");
@@ -527,7 +530,7 @@ describe("production client contracts", () => {
       importProviderOrders: true,
     });
     const orderId = "order_anota-102";
-    const kitchenId = "kitchen-2";
+    const kitchenId = testKitchenIds.kitchen2;
 
     try {
       context.repository.openOrRefreshException({

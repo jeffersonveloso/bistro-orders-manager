@@ -15,7 +15,10 @@ import type {
   ProviderCatalogItem,
   ProviderOrderSnapshot,
 } from "@/src/domain/provider-sync";
+import { defaultLegacyOperationalKitchenIds } from "@/src/infrastructure/kitchen-seeds";
 import { createProductionTestContext } from "@/src/infrastructure/sqlite";
+
+const kitchen2Id = defaultLegacyOperationalKitchenIds.kitchen2;
 
 function createSnapshot(
   externalOrderId: string,
@@ -509,6 +512,7 @@ describe("catalog mapping service", () => {
       await previewProviderCatalogPull({
         provider,
         repository: context.repository,
+        updatedSince: "2026-05-01T00:00:00.000Z",
       });
 
       expect(context.repository.listProviderCatalogItems()).toEqual([
@@ -572,7 +576,7 @@ describe("catalog mapping service", () => {
       });
 
       expect(result.mapping).toEqual({
-        kitchenId: "kitchen-2",
+        kitchenId: kitchen2Id,
         menuItemId: "uuid-new-anota-item",
         menuItemName: "Novo Item",
         providerItemId: "provider-item-new-anota-item",

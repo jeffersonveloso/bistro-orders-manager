@@ -9,7 +9,6 @@ import {
   getCanonicalAreaPath,
   getCanonicalKitchenOrderPath,
   isElevatedAccessRole,
-  kitchenAreaIds,
   type KitchenAreaId,
 } from "@/src/domain/area-access";
 import { maybeRefreshRuntimeProviderSync } from "@/src/infrastructure/runtime-provider-sync-refresh";
@@ -78,6 +77,9 @@ export async function loadOrderPage(
   await runReadRefresh(dependencies);
 
   const initialData = getOrderDetailData(repository, orderId, focusKitchenId);
+  const managedKitchenIds = hasElevatedAccess
+    ? repository.listKitchens().map((kitchen) => kitchen.id)
+    : [kitchenId];
 
   if (!initialData) {
     notFound();
@@ -93,7 +95,7 @@ export async function loadOrderPage(
     focusKitchenId: initialData.focusKitchenId,
     initialData,
     kitchenId,
-    managedKitchenIds: hasElevatedAccess ? [...kitchenAreaIds] : [kitchenId],
+    managedKitchenIds,
     orderId,
     returnTo,
   };

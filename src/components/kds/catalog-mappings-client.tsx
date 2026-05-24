@@ -138,14 +138,16 @@ interface CatalogToast {
 }
 
 export function CatalogMappingsClient({
+  canManageKitchens = false,
   initialData,
 }: {
+  canManageKitchens?: boolean;
   initialData?: CatalogMappingPageData;
 }) {
   const queryClient = useQueryClient();
   const [busyActionKey, setBusyActionKey] = useState<string | null>(null);
   const [manualForm, setManualForm] = useState({
-    kitchenId: "kitchen-1",
+    kitchenId: "",
     menuItemId: "",
     menuItemName: "",
     providerItemId: "",
@@ -188,6 +190,15 @@ export function CatalogMappingsClient({
     queryFn: fetchCatalogMappings,
     initialData,
   });
+  const availableKitchenIds = (mappingsQuery.data?.kitchens ?? initialData?.kitchens ?? []).map(
+    (kitchen) => kitchen.id,
+  );
+  const fallbackKitchenId = availableKitchenIds[0] ?? "";
+  const selectedKitchenId =
+    manualForm.kitchenId.length > 0 &&
+    availableKitchenIds.includes(manualForm.kitchenId)
+      ? manualForm.kitchenId
+      : fallbackKitchenId;
 
   const providerCatalogFailureKey = useMemo(() => {
     if (
@@ -542,6 +553,7 @@ export function CatalogMappingsClient({
     saveMutation.mutate({
       actionKey: "manual-form",
       ...manualForm,
+      kitchenId: selectedKitchenId,
     });
   }
 
@@ -621,6 +633,14 @@ export function CatalogMappingsClient({
                 <ArrowUpRight className="size-4" />
               </Link>
             </Button>
+            {canManageKitchens ? (
+              <Button asChild data-testid="open-kitchens-action" variant="secondary">
+                <Link href="/kitchens">
+                  Cozinhas
+                  <ArrowUpRight className="size-4" />
+                </Link>
+              </Button>
+            ) : null}
             <div className="ml-2 pl-2">
               <AreaSwitchButton />
             </div>
@@ -808,7 +828,7 @@ export function CatalogMappingsClient({
                         kitchenId: event.target.value,
                       }))
                     }
-                    value={manualForm.kitchenId}
+                    value={selectedKitchenId}
                   >
                     {data.kitchens.map((kitchen) => (
                       <option key={kitchen.id} value={kitchen.id}>
