@@ -19,6 +19,7 @@ import {
   type KitchenTicketRecord,
   type MenuItemKitchenMapping,
   type OrderAggregate,
+  type OrderItemModifierRecord,
   type OrderItemRecord,
   type OrderRecord,
 } from "@/src/domain/production";
@@ -269,6 +270,7 @@ function migrate(db: SqliteDatabase) {
       name TEXT NOT NULL,
       quantity INTEGER NOT NULL,
       notes TEXT,
+      modifiers_json TEXT,
       kitchen_id TEXT NOT NULL REFERENCES kitchens(id),
       status TEXT NOT NULL CHECK(status IN ('new', 'in_preparation', 'ready')),
       provider_added_at TEXT,
@@ -682,6 +684,7 @@ function rebuildKitchenSchema(
           name,
           quantity,
           notes,
+          ${hasOrderItemColumn("modifiers_json") ? "modifiers_json" : "NULL"} as modifiersJson,
           kitchen_id as kitchenId,
           status,
           ${hasOrderItemColumn("provider_added_at") ? "provider_added_at" : "NULL"} as providerAddedAt,
@@ -697,6 +700,7 @@ function rebuildKitchenSchema(
     id: string;
     kitchenId: string;
     menuItemId: string;
+    modifiersJson: string | null;
     name: string;
     notes: string | null;
     orderId: string;
@@ -751,6 +755,7 @@ function rebuildKitchenSchema(
         name TEXT NOT NULL,
         quantity INTEGER NOT NULL,
         notes TEXT,
+        modifiers_json TEXT,
         kitchen_id TEXT NOT NULL REFERENCES kitchens_new(id),
         status TEXT NOT NULL CHECK(status IN ('new', 'in_preparation', 'ready')),
         provider_added_at TEXT,
@@ -832,6 +837,7 @@ function rebuildKitchenSchema(
         name,
         quantity,
         notes,
+        modifiers_json,
         kitchen_id,
         status,
         provider_added_at,
@@ -847,6 +853,7 @@ function rebuildKitchenSchema(
         @name,
         @quantity,
         @notes,
+        @modifiersJson,
         @kitchenId,
         @status,
         @providerAddedAt,
@@ -1188,6 +1195,9 @@ function ensureOrderItemMetadataColumns(db: SqliteDatabase) {
   const hasProviderRemovedAt = columns.some(
     (column) => column.name === "provider_removed_at",
   );
+  const hasModifiersJson = columns.some(
+    (column) => column.name === "modifiers_json",
+  );
 
   if (!hasProviderAddedAt) {
     db.exec(`
@@ -1200,6 +1210,13 @@ function ensureOrderItemMetadataColumns(db: SqliteDatabase) {
     db.exec(`
       ALTER TABLE order_items
       ADD COLUMN provider_removed_at TEXT
+    `);
+  }
+
+  if (!hasModifiersJson) {
+    db.exec(`
+      ALTER TABLE order_items
+      ADD COLUMN modifiers_json TEXT
     `);
   }
 }
@@ -1505,6 +1522,7 @@ function loadAggregateRows(db: SqliteDatabase) {
           name,
           quantity,
           notes,
+          modifiers_json as modifiersJson,
           kitchen_id as kitchenId,
           status,
           provider_added_at as providerAddedAt,
@@ -1514,9 +1532,20 @@ function loadAggregateRows(db: SqliteDatabase) {
         FROM order_items
       `,
     )
-    .all() as OrderItemRecord[];
+    .all() as Array<
+      Omit<OrderItemRecord, "modifiers"> & {
+        modifiersJson: string | null;
+      }
+    >;
 
-  return { orders, tickets, items };
+  return {
+    orders,
+    tickets,
+    items: items.map((item) => ({
+      ...item,
+      modifiers: parseOrderItemModifiersJson(item.modifiersJson),
+    })),
+  };
 }
 
 function requireProviderName(value: string | null | undefined): ProviderName {
@@ -1554,6 +1583,45 @@ function serializeJson(value: unknown) {
 
 function deserializeJson<T>(value: string) {
   return JSON.parse(value) as T;
+}
+
+function parseOrderItemModifiersJson(
+  value: string | null | undefined,
+): OrderItemModifierRecord[] {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    return [];
+  }
+
+  const parsed = deserializeJson<unknown>(value);
+
+  if (!Array.isArray(parsed)) {
+    return [];
+  }
+
+  return parsed.flatMap((entry) => {
+    if (typeof entry !== "object" || entry === null) {
+      return [];
+    }
+
+    const candidate = entry as Record<string, unknown>;
+    const name =
+      typeof candidate.name === "string" ? candidate.name.trim() : "";
+
+    if (name.length === 0) {
+      return [];
+    }
+
+    return [
+      {
+        name,
+        quantity:
+          typeof candidate.quantity === "number" ? candidate.quantity : null,
+        notes:
+          typeof candidate.notes === "string" ? candidate.notes : null,
+        status: candidate.status === "canceled" ? "canceled" : "active",
+      } satisfies OrderItemModifierRecord,
+    ];
+  });
 }
 
 export function mapProviderEventRow(row: ProviderEventRow): ProviderEventRecord {
@@ -1927,6 +1995,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
       name,
       quantity,
       notes,
+      modifiers_json,
       kitchen_id,
       status,
       provider_added_at,
@@ -1942,6 +2011,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
       @name,
       @quantity,
       @notes,
+      @modifiersJson,
       @kitchenId,
       @status,
       @providerAddedAt,
@@ -1960,7 +2030,10 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
     }
 
     for (const item of payload.items) {
-      insertItem.run(item);
+      insertItem.run({
+        ...item,
+        modifiersJson: serializeJson(item.modifiers ?? []),
+      });
     }
   });
 
@@ -2041,6 +2114,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
       name,
       quantity,
       notes,
+      modifiers_json,
       kitchen_id,
       status,
       provider_added_at,
@@ -2056,6 +2130,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
       @name,
       @quantity,
       @notes,
+      @modifiersJson,
       @kitchenId,
       @status,
       @providerAddedAt,
@@ -2070,6 +2145,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
       name = excluded.name,
       quantity = excluded.quantity,
       notes = excluded.notes,
+      modifiers_json = excluded.modifiers_json,
       kitchen_id = excluded.kitchen_id,
       status = excluded.status,
       provider_added_at = excluded.provider_added_at,
@@ -2086,7 +2162,10 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
     }
 
     for (const item of payload.items) {
-      upsertImportedItem.run(item);
+      upsertImportedItem.run({
+        ...item,
+        modifiersJson: serializeJson(item.modifiers ?? []),
+      });
     }
 
     const activeTicketIds = payload.tickets.map((ticket) => ticket.id);

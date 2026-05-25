@@ -264,7 +264,10 @@ const mockCatalogItems: ProviderCatalogItem[] = [
 function cloneRawOrder(order: RawProviderOrderInput): RawProviderOrderInput {
   return {
     ...order,
-    items: order.items.map((item) => ({ ...item })),
+    items: order.items.map((item) => ({
+      ...item,
+      modifiers: item.modifiers?.map((modifier) => ({ ...modifier })),
+    })),
   };
 }
 
@@ -286,7 +289,12 @@ function snapshotFromRawOrder(order: RawProviderOrderInput): ProviderOrderSnapsh
       name: item.name,
       quantity: item.quantity,
       notes: item.notes,
-      modifiers: [],
+      modifiers:
+        item.modifiers?.map((modifier) => ({
+          name: modifier.name,
+          quantity: modifier.quantity,
+          notes: modifier.notes,
+        })) ?? [],
     })),
     rawPayload: {
       id: order.externalId,
@@ -316,6 +324,11 @@ function productionInputFromSnapshot(
       name: item.name,
       quantity: item.quantity,
       notes: item.notes,
+      modifiers: item.modifiers.map((modifier) => ({
+        name: modifier.name,
+        quantity: modifier.quantity,
+        notes: modifier.notes,
+      })),
     })),
   };
 }

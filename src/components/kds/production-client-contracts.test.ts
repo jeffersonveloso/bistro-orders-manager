@@ -349,6 +349,144 @@ describe("production client contracts", () => {
     }
   });
 
+  it("renders every linked kitchen on order detail when the order spans three kitchens", () => {
+    const context = createProductionTestContext({
+      applyDemoScenarios: true,
+      importProviderOrders: true,
+    });
+
+    try {
+      const orderDetailData = getOrderDetailData(
+        context.repository,
+        "order_anota-101",
+        "kitchen-1",
+      );
+
+      if (!orderDetailData) {
+        throw new Error("Expected order detail data for multi-kitchen regression");
+      }
+
+      orderDetailData.otherKitchens = [
+        {
+          id: "kitchen-2",
+          name: "Kitchen 2",
+          statusKey: "in_preparation",
+          status: "Em preparo",
+          items: orderDetailData.otherKitchen?.items ?? [],
+        },
+        {
+          id: "kitchen-3",
+          name: "Kitchen 3",
+          statusKey: "ready",
+          status: "Pronto",
+          items: [
+            {
+              id: "order_anota-101__dessert",
+              name: "Brownie",
+              quantity: 1,
+              notes: "Montar por último",
+              observation: "Montar por último",
+              modifiers: [],
+              status: "ready",
+              externalStatus: null,
+            },
+          ],
+        },
+      ];
+      orderDetailData.otherKitchen = orderDetailData.otherKitchens[0] ?? null;
+
+      const markup = renderClient(
+        createElement(OrderDetailClient, {
+          initialData: orderDetailData,
+          kitchenId: "kitchen-1",
+          managedKitchenIds: ["kitchen-1", "kitchen-2", "kitchen-3"],
+          orderId: "order_anota-101",
+        }),
+      );
+
+      expect(markup).toContain('data-testid="other-kitchen-panel-kitchen-2"');
+      expect(markup).toContain('data-testid="other-kitchen-panel-kitchen-3"');
+      expect(markup).toContain("Cozinha 2");
+      expect(markup).toContain("Cozinha 3");
+      expect(markup).toContain("Brownie");
+      expect(markup).toContain("Ocultar outras cozinhas");
+    } finally {
+      context.close();
+    }
+  });
+
+  it("renders canceled modifiers on the dashboard and order-detail surfaces", () => {
+    const context = createProductionTestContext({
+      applyDemoScenarios: true,
+      importProviderOrders: true,
+    });
+
+    try {
+      const dashboardData = getDashboardData(context.repository);
+      const orderDetailData = getOrderDetailData(
+        context.repository,
+        "order_anota-101",
+        "kitchen-1",
+      );
+
+      if (!orderDetailData || !orderDetailData.otherKitchen) {
+        throw new Error("Expected mixed-kitchen order detail data for modifier regression");
+      }
+
+      const dashboardItem =
+        dashboardData.kitchens
+          .flatMap((kitchen) => kitchen.columns)
+          .filter((column) => column.status !== "new" && column.status !== "canceled")
+          .flatMap((column) => column.tickets)
+          .flatMap((ticket) => ticket.currentItems)
+          .find((item) => item.name.length > 0) ?? null;
+
+      if (!dashboardItem) {
+        throw new Error("Expected dashboard item data for modifier regression");
+      }
+
+      orderDetailData.focusItems[0].modifiers = [
+        {
+          name: "Queijo extra",
+          quantity: 1,
+          notes: "Removido no provedor",
+          status: "canceled",
+        },
+      ];
+      dashboardItem.modifiers = [
+        {
+          name: "Queijo extra",
+          quantity: 1,
+          notes: "Removido no provedor",
+          status: "canceled",
+        },
+      ];
+
+      const dashboardMarkup = renderClient(
+        createElement(DashboardClient, {
+          activeKitchenId: "kitchen-1",
+          initialData: dashboardData,
+        }),
+      );
+      const orderDetailMarkup = renderClient(
+        createElement(OrderDetailClient, {
+          initialData: orderDetailData,
+          kitchenId: "kitchen-1",
+          orderId: "order_anota-101",
+        }),
+      );
+
+      expect(dashboardMarkup).toContain("Adicionais");
+      expect(dashboardMarkup).toContain("Queijo extra");
+      expect(dashboardMarkup).toContain("Cancelado");
+      expect(orderDetailMarkup).toContain("Adicionais");
+      expect(orderDetailMarkup).toContain("Queijo extra");
+      expect(orderDetailMarkup).toContain("Cancelado");
+    } finally {
+      context.close();
+    }
+  });
+
   it("renders a persisted external-added badge on the dashboard and order-detail surfaces", () => {
     const context = createProductionTestContext({
       applyDemoScenarios: true,

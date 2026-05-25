@@ -5,6 +5,9 @@ export type KitchenId = string;
 export const itemStatuses = ["new", "in_preparation", "ready"] as const;
 export type ItemStatus = (typeof itemStatuses)[number];
 
+export const orderItemModifierStatuses = ["active", "canceled"] as const;
+export type OrderItemModifierStatus = (typeof orderItemModifierStatuses)[number];
+
 export const ticketStatuses = ["new", "in_preparation", "ready", "canceled"] as const;
 export type TicketStatus = (typeof ticketStatuses)[number];
 
@@ -61,6 +64,13 @@ export interface RawProviderOrderItemInput {
   name: string;
   quantity: number;
   notes?: string;
+  modifiers?: RawProviderOrderItemModifierInput[];
+}
+
+export interface RawProviderOrderItemModifierInput {
+  name: string;
+  quantity?: number;
+  notes?: string;
 }
 
 export interface RawProviderOrderInput {
@@ -96,12 +106,20 @@ export interface OrderItemRecord {
   name: string;
   quantity: number;
   notes: string | null;
+  modifiers?: OrderItemModifierRecord[];
   kitchenId: KitchenId;
   status: ItemStatus;
   providerAddedAt: string | null;
   providerRemovedAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface OrderItemModifierRecord {
+  name: string;
+  quantity: number | null;
+  notes: string | null;
+  status: OrderItemModifierStatus;
 }
 
 export interface KitchenTicketRecord {

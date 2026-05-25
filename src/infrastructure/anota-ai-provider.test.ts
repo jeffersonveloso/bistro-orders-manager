@@ -309,6 +309,7 @@ describe("anota ai provider", () => {
           name: "Croissant",
           quantity: 2,
           notes: undefined,
+          modifiers: [],
         },
       ],
     });
@@ -536,6 +537,67 @@ describe("anota ai provider", () => {
           name: "Cappuccino italiano 190ml",
           quantity: 1,
           notes: undefined,
+          modifiers: [],
+        },
+      ],
+    });
+  });
+
+  it("projects subItems into structured operational modifiers so additions remain visible in production", () => {
+    const snapshot = normalizeAnotaOrderSnapshot(
+      createOrderDetailResponse({
+        items: [
+          {
+            _id: "item-with-additions",
+            internalId: "provider-item-pao-de-queijo",
+            name: "Pão de queijo linguiça",
+            quantity: 1,
+            externalId: "pao-de-queijo-linguica",
+            observation: "Aquecer bem",
+            subItems: [
+              {
+                name: "Queijo",
+                quantity: 1,
+              },
+              {
+                name: "Molho da casa",
+                quantity: 2,
+                observation: "Servir separado",
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    expect(normalizeProviderSnapshotToProductionInput(snapshot)).toEqual({
+      externalId: "66b6258e890ffb00126c4233",
+      reference: "1553",
+      customerName: "Teste",
+      waiterName: "Lia",
+      channel: "anotaai",
+      createdAt: "2024-08-09T14:20:08.107Z",
+      items: [
+        {
+          externalItemId: "item-with-additions",
+          menuItemId: "pao-de-queijo-linguica",
+          providerItemId: "provider-item-pao-de-queijo",
+          providerExternalId: "pao-de-queijo-linguica",
+          name: "Pão de queijo linguiça",
+          quantity: 1,
+          notes: "Aquecer bem",
+          modifiers: [
+            {
+              name: "Queijo",
+              quantity: 1,
+              notes: undefined,
+            },
+            {
+              name: "Molho da casa",
+              quantity: 2,
+              notes: "Servir separado",
+            },
+          ],
         },
       ],
     });

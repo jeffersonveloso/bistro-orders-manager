@@ -710,6 +710,11 @@ export function normalizeProviderSnapshotToProductionInput(
         name: item.name,
         quantity: item.quantity,
         notes: item.notes,
+        modifiers: item.modifiers.map((modifier) => ({
+          name: modifier.name,
+          quantity: modifier.quantity,
+          notes: modifier.notes,
+        })),
       };
     }),
   };

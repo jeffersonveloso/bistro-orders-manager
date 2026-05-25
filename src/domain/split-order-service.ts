@@ -1,6 +1,7 @@
 import type {
   KitchenTicketRecord,
   MenuItemKitchenMapping,
+  OrderItemModifierRecord,
   OrderItemRecord,
   OrderRecord,
   RawProviderOrderInput,
@@ -98,6 +99,7 @@ export function splitProviderOrder(
       name: item.name,
       quantity: item.quantity,
       notes: item.notes ?? null,
+      modifiers: normalizeIncomingModifiers(item.modifiers),
       kitchenId: mapping.kitchenId,
       status: "new",
       providerAddedAt: null,
@@ -122,4 +124,20 @@ export function splitProviderOrder(
     items,
     tickets,
   };
+}
+
+function normalizeIncomingModifiers(
+  modifiers: RawProviderOrderInput["items"][number]["modifiers"],
+): OrderItemModifierRecord[] {
+  if (!modifiers || modifiers.length === 0) {
+    return [];
+  }
+
+  return modifiers.map((modifier) => ({
+    name: modifier.name,
+    quantity:
+      typeof modifier.quantity === "number" ? modifier.quantity : null,
+    notes: modifier.notes ?? null,
+    status: "active",
+  }));
 }

@@ -330,11 +330,70 @@ describe("production demo scenarios", () => {
 
       expect(detail?.focusKitchenId).toBe(testKitchenIds.kitchen2);
       expect(detail?.focusTicketStatus).toBe("in_preparation");
+      expect(detail?.otherKitchens).toHaveLength(1);
       expect(detail?.otherKitchen?.statusKey).toBe("ready");
+      expect(detail?.otherKitchens[0]?.statusKey).toBe("ready");
       expect(detail?.orderStatusKey).toBe("partially_ready");
     } finally {
       context.close();
     }
+  });
+
+  it("includes every non-focused kitchen in order detail when the order spans more than two kitchens", () => {
+    const aggregate = createAggregate("order_multi_kitchen");
+    aggregate.items.push({
+      id: "order_multi_kitchen__dessert",
+      orderId: "order_multi_kitchen",
+      externalItemId: "dessert",
+      menuItemId: "brownie",
+      name: "Brownie",
+      quantity: 1,
+      notes: null,
+      kitchenId: "kitchen-3",
+      status: "ready",
+      providerAddedAt: null,
+      providerRemovedAt: null,
+      createdAt: "2026-05-11T12:00:00.000Z",
+      updatedAt: "2026-05-11T12:00:00.000Z",
+    });
+    aggregate.tickets.push({
+      id: "order_multi_kitchen__kitchen-3",
+      orderId: "order_multi_kitchen",
+      kitchenId: "kitchen-3",
+      startedAt: "2026-05-11T12:03:00.000Z",
+      createdAt: "2026-05-11T12:00:00.000Z",
+      updatedAt: "2026-05-11T12:03:00.000Z",
+    });
+
+    const repository = createReadModelRepository({
+      aggregate,
+    });
+    repository.listKitchens = () => [
+      { id: "kitchen-1", name: "Kitchen 1", description: "Cold line" },
+      { id: "kitchen-2", name: "Kitchen 2", description: "Hot line" },
+      { id: "kitchen-3", name: "Kitchen 3", description: "Dessert line" },
+    ];
+
+    const detail = getOrderDetailData(
+      repository,
+      "order_multi_kitchen",
+      "kitchen-1",
+    );
+
+    expect(detail?.focusKitchenId).toBe("kitchen-1");
+    expect(detail?.otherKitchens).toEqual([
+      expect.objectContaining({
+        id: "kitchen-2",
+        name: "Kitchen 2",
+        items: [expect.objectContaining({ name: "Croissant" })],
+      }),
+      expect.objectContaining({
+        id: "kitchen-3",
+        name: "Kitchen 3",
+        items: [expect.objectContaining({ name: "Brownie" })],
+      }),
+    ]);
+    expect(detail?.otherKitchen?.id).toBe("kitchen-2");
   });
 
   it("keeps the production queue ordered by oldest orders first", () => {

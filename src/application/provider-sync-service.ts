@@ -8,6 +8,7 @@ import type {
 } from "@/src/application/ports";
 import type {
   OrderAggregate,
+  OrderItemModifierRecord,
 } from "@/src/domain/production";
 import type {
   ProviderName,
@@ -502,6 +503,10 @@ function buildAppliedSplitOrderResult({
     return {
       ...item,
       createdAt: existingItem?.createdAt ?? appliedAt,
+      modifiers: mergeAppliedModifiers({
+        existingModifiers: existingItem?.modifiers ?? [],
+        nextModifiers: item.modifiers ?? [],
+      }),
       providerAddedAt:
         existingItem?.providerAddedAt ??
         (addedExternalItemIds.has(item.externalItemId) ? appliedAt : null),
@@ -560,6 +565,52 @@ function buildAppliedSplitOrderResult({
     items: [...nextItems, ...preservedRemovedItems],
     tickets: [...nextTickets, ...preservedRemovedTickets],
   } satisfies SplitOrderResult;
+}
+
+function mergeAppliedModifiers({
+  existingModifiers,
+  nextModifiers,
+}: {
+  existingModifiers: OrderItemModifierRecord[];
+  nextModifiers: OrderItemModifierRecord[];
+}) {
+  const mergedModifiers: OrderItemModifierRecord[] = [...nextModifiers].map((modifier) => ({
+    ...modifier,
+    status: "active" as const,
+  }));
+  const activeModifierKeys = new Set(
+    mergedModifiers.map((modifier) => buildOperationalModifierKey(modifier)),
+  );
+
+  for (const modifier of existingModifiers) {
+    const modifierKey = buildOperationalModifierKey(modifier);
+
+    if (activeModifierKeys.has(modifierKey)) {
+      continue;
+    }
+
+    mergedModifiers.push({
+      ...modifier,
+      status: "canceled",
+    });
+  }
+
+  return mergedModifiers.sort((left, right) => {
+    if (left.status !== right.status) {
+      return left.status === "active" ? -1 : 1;
+    }
+
+    return left.name.localeCompare(right.name, undefined, {
+      numeric: true,
+      sensitivity: "base",
+    });
+  });
+}
+
+function buildOperationalModifierKey(
+  modifier: Pick<OrderItemModifierRecord, "name">,
+) {
+  return modifier.name.trim().toLocaleLowerCase("pt-BR");
 }
 
 function collectAddedExternalItemIdsFromException(exception: SyncExceptionRecord) {
@@ -1668,7 +1719,16 @@ function buildComparisonStateFromImportedOrder(
         name: item.name,
         notes: item.notes,
         quantity: item.quantity,
-        modifiers: [],
+        modifiers: [...(item.modifiers ?? [])]
+          .filter((modifier) => modifier.status !== "canceled")
+          .map((modifier) => ({
+            name: modifier.name,
+            notes: normalizeNullableText(modifier.notes),
+            quantity: modifier.quantity,
+          }))
+          .sort((left, right) =>
+            buildModifierSortKey(left).localeCompare(buildModifierSortKey(right)),
+          ),
       }))
       .sort((left, right) => left.externalItemId.localeCompare(right.externalItemId)),
   };

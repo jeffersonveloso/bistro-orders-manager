@@ -118,6 +118,11 @@ function createMutableSyncProvider(
             name: item.name,
             notes: item.notes,
             quantity: item.quantity,
+            modifiers: item.modifiers.map((modifier) => ({
+              name: modifier.name,
+              quantity: modifier.quantity,
+              notes: modifier.notes,
+            })),
           };
         }),
       };

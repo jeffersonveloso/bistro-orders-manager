@@ -136,6 +136,11 @@ function createMutableSyncProvider(
             name: item.name,
             quantity: item.quantity,
             notes: item.notes,
+            modifiers: item.modifiers.map((modifier) => ({
+              name: modifier.name,
+              quantity: modifier.quantity,
+              notes: modifier.notes,
+            })),
           };
         }),
       };
@@ -1208,6 +1213,146 @@ describe("provider sync service", () => {
               kind: "canceled",
               label: "Cancelado",
             }),
+          }),
+        ]),
+      );
+    } finally {
+      context.close();
+    }
+  });
+
+  it("keeps removed provider modifiers visible as canceled after applying the change", async () => {
+    const snapshot = createSnapshot("external-apply-removed-modifier", {
+      items: [
+        {
+          externalItemId: "external-apply-removed-modifier-drink",
+          catalogExternalId: "iced-coffee",
+          name: "Café gelado",
+          quantity: 1,
+          modifiers: [
+            {
+              name: "Queijo extra",
+              quantity: 1,
+            },
+          ],
+        },
+        {
+          externalItemId: "external-apply-removed-modifier-bakery",
+          catalogExternalId: "croissant",
+          name: "Croissant",
+          quantity: 1,
+          modifiers: [],
+        },
+      ],
+    });
+    const provider = createMutableSyncProvider([snapshot]);
+    const context = createProductionTestContext();
+    const service = createProviderSyncService({
+      provider,
+      repository: context.repository,
+    });
+
+    try {
+      const imported = await service.handleWebhook({
+        provider: "anota_ai",
+        deliveryKey: "delivery-apply-removed-modifier-1",
+        eventType: "order.confirmed",
+        externalOrderId: snapshot.externalOrderId,
+        payload: { id: snapshot.externalOrderId },
+      });
+
+      provider.setSnapshot(
+        createSnapshot("external-apply-removed-modifier", {
+          providerUpdatedAt: "2026-05-11T12:08:00.000Z",
+          items: [
+            {
+              externalItemId: "external-apply-removed-modifier-drink",
+              catalogExternalId: "iced-coffee",
+              name: "Café gelado",
+              quantity: 1,
+              modifiers: [],
+            },
+            {
+              externalItemId: "external-apply-removed-modifier-bakery",
+              catalogExternalId: "croissant",
+              name: "Croissant",
+              quantity: 1,
+              modifiers: [],
+            },
+          ],
+        }),
+      );
+
+      await service.handleWebhook({
+        provider: "anota_ai",
+        deliveryKey: "delivery-apply-removed-modifier-2",
+        eventType: "order.updated",
+        externalOrderId: snapshot.externalOrderId,
+        payload: { id: snapshot.externalOrderId },
+      });
+
+      const changedException = context.repository
+        .listSyncExceptionsForOrder(imported.orderId!)
+        .find((exception) => exception.kind === "changed_externally");
+
+      if (!changedException) {
+        throw new Error("Expected changed_externally exception before applying");
+      }
+
+      await service.applyChangedException({
+        appliedVia: "manager_apply",
+        exceptionId: changedException.id,
+        orderId: imported.orderId!,
+      });
+
+      const aggregate = context.repository.getOrderAggregate(imported.orderId!);
+      const detail = getOrderDetailData(
+        context.repository,
+        imported.orderId!,
+        "kitchen-1",
+      );
+      const kitchen1Card = getDashboardData(context.repository).kitchens
+        .find((kitchen) => kitchen.id === testKitchenIds.kitchen1)
+        ?.columns.flatMap((column) => column.tickets)
+        .find((ticket) => ticket.orderId === imported.orderId);
+
+      expect(
+        aggregate?.items.find(
+          (item) => item.externalItemId === "external-apply-removed-modifier-drink",
+        )?.modifiers,
+      ).toEqual([
+        {
+          name: "Queijo extra",
+          quantity: 1,
+          notes: null,
+          status: "canceled",
+        },
+      ]);
+      expect(kitchen1Card?.currentItems).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            name: "Café gelado",
+            modifiers: [
+              expect.objectContaining({
+                name: "Queijo extra",
+                quantity: 1,
+                status: "canceled",
+              }),
+            ],
+          }),
+        ]),
+      );
+      expect(detail?.focusItems).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            name: "Café gelado",
+            modifiers: [
+              expect.objectContaining({
+                name: "Queijo extra",
+                quantity: 1,
+                status: "canceled",
+              }),
+            ],
           }),
         ]),
       );

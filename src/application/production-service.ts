@@ -8,6 +8,7 @@ import {
   type ItemStatus,
   isLocallyCanceledOrder,
   type KitchenId,
+  type OrderItemModifierRecord,
   type OrderAggregate,
   type OrderStatus,
   ORDER_STATUS_LABELS,
@@ -102,8 +103,16 @@ export interface OrderItemPresentation {
   quantity: number;
   notes: string | null;
   observation?: string | null;
+  modifiers?: OrderItemModifierPresentation[];
   status: ItemStatus;
   externalStatus: ExternalItemStatusPresentation | null;
+}
+
+export interface OrderItemModifierPresentation {
+  name: string;
+  quantity: number | null;
+  notes: string | null;
+  status: OrderItemModifierRecord["status"];
 }
 
 const SYNC_EXCEPTION_LABELS: Record<SyncExceptionKind, string> = {
@@ -239,6 +248,13 @@ export interface OrderDetailData {
   orderStatusKey: OrderStatus;
   orderStatus: string;
   focusItems: OrderItemPresentation[];
+  otherKitchens: Array<{
+    id: KitchenId;
+    name: string;
+    statusKey: TicketStatus;
+    status: string;
+    items: OrderItemPresentation[];
+  }>;
   otherKitchen: {
     id: KitchenId;
     name: string;
@@ -882,6 +898,7 @@ function toOrderItemPresentation(
       quantity: item.quantity,
       notes: item.notes,
       observation: item.notes,
+      modifiers: [...(item.modifiers ?? [])],
       status: item.status,
       externalStatus: itemStatuses.get(item.id) ?? null,
     }))
@@ -1334,15 +1351,11 @@ export function getOrderDetailData(
   }
 
   const focusKitchen = kitchens.find((kitchen) => kitchen.id === focusKitchenId);
-  const otherKitchen = aggregate.tickets.find(
-    (ticket) => ticket.kitchenId !== focusKitchenId,
-  );
-
   const focusItems = aggregate.items.filter(
     (item) => item.kitchenId === focusKitchenId,
   );
-  const otherItems = aggregate.items.filter(
-    (item) => item.kitchenId !== focusKitchenId,
+  const otherTickets = aggregate.tickets.filter(
+    (ticket) => ticket.kitchenId !== focusKitchenId,
   );
   const syncRepository = hasSyncReadSupport(repository) ? repository : null;
   const syncException = syncRepository
@@ -1368,18 +1381,42 @@ export function getOrderDetailData(
     syncException,
     providerState?.providerStatus,
   );
-  const focusStatus =
-    ticketStatusesByKitchenId.get(focusKitchenId) ??
+  const resolveTicketStatus = (
+    ticket: OrderAggregate["tickets"][number] | undefined,
+    items: OrderAggregate["items"],
+  ) =>
+    ticketStatusesByKitchenId.get(ticket?.kitchenId ?? "") ??
     projectProviderStatusToTicketStatus(
       deriveOperationalTicketStatus(
         aggregate.order,
-        aggregate.tickets.find((ticket) => ticket.kitchenId === focusKitchenId),
-        focusItems,
+        ticket,
+        items,
         itemStatuses,
         syncException,
       ),
       providerState?.providerStatus,
     );
+  const focusStatus =
+    resolveTicketStatus(
+      aggregate.tickets.find((ticket) => ticket.kitchenId === focusKitchenId),
+      focusItems,
+    );
+  const otherKitchens = otherTickets.map((ticket) => {
+    const kitchenItems = aggregate.items.filter(
+      (item) => item.kitchenId === ticket.kitchenId,
+    );
+    const ticketStatus = resolveTicketStatus(ticket, kitchenItems);
+
+    return {
+      id: ticket.kitchenId,
+      name:
+        kitchens.find((kitchen) => kitchen.id === ticket.kitchenId)?.name ??
+        ticket.kitchenId,
+      statusKey: ticketStatus,
+      status: TICKET_STATUS_LABELS[ticketStatus],
+      items: toOrderItemPresentation(kitchenItems, itemStatuses),
+    };
+  });
   const orderStatus = deriveOrderStatus(
     aggregate.tickets.map((ticket) => ({
       ...ticket,
@@ -1410,42 +1447,9 @@ export function getOrderDetailData(
     orderStatusKey: orderStatus,
     orderStatus: ORDER_STATUS_LABELS[orderStatus],
     focusItems: toOrderItemPresentation(focusItems, itemStatuses),
+    otherKitchens,
     localCancellation,
-    otherKitchen: otherKitchen
-      ? {
-          id: otherKitchen.kitchenId,
-          name:
-            kitchens.find((kitchen) => kitchen.id === otherKitchen.kitchenId)
-              ?.name ?? otherKitchen.kitchenId,
-          statusKey:
-            ticketStatusesByKitchenId.get(otherKitchen.kitchenId) ??
-            projectProviderStatusToTicketStatus(
-              deriveOperationalTicketStatus(
-                aggregate.order,
-                otherKitchen,
-                otherItems,
-                itemStatuses,
-                syncException,
-              ),
-              providerState?.providerStatus,
-            ),
-          status:
-            TICKET_STATUS_LABELS[
-              ticketStatusesByKitchenId.get(otherKitchen.kitchenId) ??
-                projectProviderStatusToTicketStatus(
-                  deriveOperationalTicketStatus(
-                    aggregate.order,
-                    otherKitchen,
-                    otherItems,
-                    itemStatuses,
-                    syncException,
-                  ),
-                  providerState?.providerStatus,
-                )
-            ],
-          items: toOrderItemPresentation(otherItems, itemStatuses),
-        }
-      : null,
+    otherKitchen: otherKitchens[0] ?? null,
     syncException: syncException
       ? toSyncExceptionPresentation(syncException)
       : null,

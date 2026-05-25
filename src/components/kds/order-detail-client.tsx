@@ -41,6 +41,7 @@ import {
   shouldConfirmReadyStatusRevert,
 } from "@/src/components/kds/ready-status-revert-dialog";
 import { ItemObservationCallout } from "@/src/components/kds/item-observation-callout";
+import { ItemModifierList } from "@/src/components/kds/item-modifier-list";
 import { ItemQuantityPill } from "@/src/components/kds/item-quantity-pill";
 import { StatusBadge } from "@/src/components/kds/status-badge";
 import { Button } from "@/src/components/ui/button";
@@ -359,9 +360,12 @@ export function OrderDetailClient({
   const focusActiveItems = data.focusItems.filter(
     (item) => item.externalStatus?.kind !== "canceled",
   );
-  const canSwitchToOtherKitchen =
-    Boolean(data.otherKitchen) &&
-    resolvedManagedKitchenIds.includes(data.otherKitchen!.id);
+  const otherKitchenPanels =
+    data.otherKitchens.length > 0
+      ? data.otherKitchens
+      : data.otherKitchen
+        ? [data.otherKitchen]
+        : [];
   const focusTicketState = {
     isCanceled: isCanceledTicketStatus(data.focusTicketStatus),
     allReady:
@@ -372,18 +376,16 @@ export function OrderDetailClient({
       data.focusItems.some((item) => item.externalStatus?.kind === "canceled"),
   };
   const showOverallOrderStatus =
-    data.orderStatusKey !== data.focusTicketStatus || Boolean(data.otherKitchen);
-  const otherKitchenOrderHref = data.otherKitchen
-    ? (() => {
-        const searchParams = new URLSearchParams({ kitchen: data.otherKitchen.id });
+    data.orderStatusKey !== data.focusTicketStatus || otherKitchenPanels.length > 0;
+  const buildOtherKitchenOrderHref = (targetKitchenId: string) => {
+    const searchParams = new URLSearchParams({ kitchen: targetKitchenId });
 
-        if (returnTo) {
-          searchParams.set("returnTo", returnTo);
-        }
+    if (returnTo) {
+      searchParams.set("returnTo", returnTo);
+    }
 
-        return `/orders/${orderId}?${searchParams.toString()}`;
-      })()
-    : null;
+    return `/orders/${orderId}?${searchParams.toString()}`;
+  };
 
   return (
     <main className="min-h-screen px-4 py-4 md:px-6 md:py-6">
@@ -625,7 +627,9 @@ export function OrderDetailClient({
         <section
           className={cn(
             "grid gap-5",
-            data.otherKitchen && showOtherKitchen && "xl:grid-cols-[1.15fr_0.85fr]",
+            otherKitchenPanels.length > 0 &&
+              showOtherKitchen &&
+              "xl:grid-cols-[1.15fr_0.85fr]",
           )}
         >
           <Card className="space-y-5 rounded-[2rem] border-[var(--panel-border-strong)] bg-[linear-gradient(180deg,rgba(255,255,255,0.94),rgba(249,244,235,0.98))] p-5">
@@ -643,7 +647,7 @@ export function OrderDetailClient({
                   label={data.focusKitchenStatus}
                   status={data.focusTicketStatus}
                 />
-                {data.otherKitchen ? (
+                {otherKitchenPanels.length > 0 ? (
                   <Button
                     data-testid="order-detail-toggle-other-kitchen"
                     onClick={() => setShowOtherKitchen((current) => !current)}
@@ -656,8 +660,12 @@ export function OrderDetailClient({
                       <Eye className="size-4" />
                     )}
                     {showOtherKitchen
-                      ? "Ocultar outra cozinha"
-                      : "Mostrar outra cozinha"}
+                      ? otherKitchenPanels.length === 1
+                        ? "Ocultar outra cozinha"
+                        : "Ocultar outras cozinhas"
+                      : otherKitchenPanels.length === 1
+                        ? "Mostrar outra cozinha"
+                        : "Mostrar outras cozinhas"}
                   </Button>
                 ) : null}
               </div>
@@ -701,6 +709,11 @@ export function OrderDetailClient({
                               tone="light"
                             />
                           ) : null}
+                          <ItemModifierList
+                            modifiers={item.modifiers ?? []}
+                            size="default"
+                            tone="light"
+                          />
                           {item.externalStatus?.detail ? (
                             <p
                               className={cn(
@@ -791,134 +804,152 @@ export function OrderDetailClient({
             </div>
           </Card>
 
-          {data.otherKitchen && showOtherKitchen ? (
-            <Card
-              className="space-y-5 rounded-[2rem] border-[var(--panel-border-strong)] bg-[linear-gradient(180deg,rgba(21,25,29,0.98),rgba(29,33,36,0.98))] p-5 text-white"
-              data-testid="other-kitchen-panel"
-            >
-            <div className="flex items-end justify-between gap-3">
-              <div>
-                <p className="font-mono text-xs uppercase tracking-[0.24em] text-white/55">
-                  Outra cozinha
-                </p>
-                <h2
-                  className="font-display text-4xl uppercase tracking-[0.08em]"
-                  data-testid="other-kitchen-name"
-                >
-                  {data.otherKitchen
-                    ? localizeKitchenLabel(data.otherKitchen.name)
-                    : "Sem outra cozinha"}
-                </h2>
-              </div>
-              {data.otherKitchen ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  {canSwitchToOtherKitchen && otherKitchenOrderHref ? (
-                    <Button asChild size="sm" variant="secondary">
-                      <Link href={otherKitchenOrderHref}>
-                        Operar esta cozinha
-                        <ArrowUpRight className="size-4" />
-                      </Link>
-                    </Button>
-                  ) : null}
-                  <StatusBadge
-                    label={data.otherKitchen.status}
-                    status={data.otherKitchen.statusKey}
-                  />
-                </div>
-              ) : null}
-            </div>
+          {otherKitchenPanels.length > 0 && showOtherKitchen ? (
+            <div className="space-y-5">
+              {otherKitchenPanels.map((otherKitchen, index) => {
+                const canSwitchToOtherKitchen = resolvedManagedKitchenIds.includes(
+                  otherKitchen.id,
+                );
 
-            {data.otherKitchen ? (
-              <div className="space-y-3">
-                {data.otherKitchen.items.map((item) => (
-                  (() => {
-                    const isCanceled = item.externalStatus?.kind === "canceled";
-                    const observation = getItemObservation(item);
-
-                    return (
-                      <div
-                        className={cn(
-                          "rounded-[1.5rem] border border-white/10 bg-white/6 px-4 py-3",
-                          isCanceled &&
-                            "border-[color-mix(in_oklab,var(--accent-hot)_42%,white)] bg-[color-mix(in_oklab,var(--accent-hot)_14%,transparent)]",
-                        )}
-                        key={item.id}
-                      >
-                        <div className="flex items-center justify-between gap-3">
-                          <div className="space-y-3">
-                            <p
-                              className={cn(
-                                "text-base font-semibold",
-                                isCanceled &&
-                                  "text-[color-mix(in_oklab,var(--accent-hot)_80%,white)] line-through decoration-2",
-                              )}
-                            >
-                              {item.name}
-                            </p>
-                          <ItemQuantityPill quantity={item.quantity} tone="dark" />
-                            {item.externalStatus?.detail ? (
-                              <p
-                                className={cn(
-                                  "mt-2 text-sm",
-                                  isCanceled
-                                    ? "text-[color-mix(in_oklab,var(--accent-hot)_78%,white)]"
-                                    : "text-[color-mix(in_oklab,var(--accent-warm)_60%,white)]",
-                                )}
-                              >
-                                {item.externalStatus.detail}
-                              </p>
-                            ) : null}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            {item.externalStatus ? (
-                              <ExternalItemStatusPill
-                                detail={item.externalStatus.detail}
-                                kind={item.externalStatus.kind}
-                                label={item.externalStatus.label}
-                              />
-                            ) : null}
-                            {!isCanceled ? (
-                              <StatusBadge
-                                label={getItemStatusLabel(item.status)}
-                                status={item.status}
-                              />
-                            ) : null}
-                          </div>
+                return (
+                  <div
+                    data-testid={index === 0 ? "other-kitchen-panel" : undefined}
+                    key={otherKitchen.id}
+                  >
+                    <Card
+                      className="space-y-5 rounded-[2rem] border-[var(--panel-border-strong)] bg-[linear-gradient(180deg,rgba(21,25,29,0.98),rgba(29,33,36,0.98))] p-5 text-white"
+                      data-testid={`other-kitchen-panel-${otherKitchen.id}`}
+                    >
+                      <div className="flex items-end justify-between gap-3">
+                        <div>
+                          <p className="font-mono text-xs uppercase tracking-[0.24em] text-white/55">
+                            {otherKitchenPanels.length === 1
+                              ? "Outra cozinha"
+                              : `Cozinha vinculada ${index + 1}`}
+                          </p>
+                          {index === 0 ? (
+                            <span className="sr-only" data-testid="other-kitchen-name">
+                              {localizeKitchenLabel(otherKitchen.name)}
+                            </span>
+                          ) : null}
+                          <h2
+                            className="font-display text-4xl uppercase tracking-[0.08em]"
+                            data-testid={`other-kitchen-name-${otherKitchen.id}`}
+                          >
+                            {localizeKitchenLabel(otherKitchen.name)}
+                          </h2>
                         </div>
-                        {observation ? (
-                          <ItemObservationCallout
-                            className="mt-3"
-                            observation={observation}
-                            size="default"
-                            tone="dark"
+                        <div className="flex flex-wrap items-center gap-2">
+                          {canSwitchToOtherKitchen ? (
+                            <Button asChild size="sm" variant="secondary">
+                              <Link href={buildOtherKitchenOrderHref(otherKitchen.id)}>
+                                Operar esta cozinha
+                                <ArrowUpRight className="size-4" />
+                              </Link>
+                            </Button>
+                          ) : null}
+                          <StatusBadge
+                            label={otherKitchen.status}
+                            status={otherKitchen.statusKey}
                           />
-                        ) : null}
+                        </div>
                       </div>
-                    );
-                  })()
-                ))}
-              </div>
-            ) : (
-              <div className="rounded-[1.6rem] border border-dashed border-white/12 px-4 py-8 text-center text-sm text-white/60">
-                Este pedido pertence somente a esta cozinha.
-              </div>
-            )}
 
-            <Separator className="bg-white/10" />
+                      <div className="space-y-3">
+                        {otherKitchen.items.map((item) => (
+                          (() => {
+                            const isCanceled = item.externalStatus?.kind === "canceled";
+                            const observation = getItemObservation(item);
 
-            <div className="rounded-[1.6rem] border border-white/10 bg-white/5 p-4">
-              <div className="mb-3 flex items-center gap-2">
-                <Eye className="size-4 text-white/55" />
-                <p className="font-mono text-[11px] uppercase tracking-[0.22em] text-white/55">
-                  Leitura operacional
-                </p>
-              </div>
-              <p className="text-sm leading-6 text-white/75">
-                O pedido só sai completo quando a sua cozinha e a outra cozinha
-                estiverem alinhadas em status final.
-              </p>
+                            return (
+                              <div
+                                className={cn(
+                                  "rounded-[1.5rem] border border-white/10 bg-white/6 px-4 py-3",
+                                  isCanceled &&
+                                    "border-[color-mix(in_oklab,var(--accent-hot)_42%,white)] bg-[color-mix(in_oklab,var(--accent-hot)_14%,transparent)]",
+                                )}
+                                key={item.id}
+                              >
+                                <div className="flex items-center justify-between gap-3">
+                                  <div className="space-y-3">
+                                    <p
+                                      className={cn(
+                                        "text-base font-semibold",
+                                        isCanceled &&
+                                          "text-[color-mix(in_oklab,var(--accent-hot)_80%,white)] line-through decoration-2",
+                                      )}
+                                    >
+                                      {item.name}
+                                    </p>
+                                    <ItemQuantityPill quantity={item.quantity} tone="dark" />
+                                    {item.externalStatus?.detail ? (
+                                      <p
+                                        className={cn(
+                                          "mt-2 text-sm",
+                                          isCanceled
+                                            ? "text-[color-mix(in_oklab,var(--accent-hot)_78%,white)]"
+                                            : "text-[color-mix(in_oklab,var(--accent-warm)_60%,white)]",
+                                        )}
+                                      >
+                                        {item.externalStatus.detail}
+                                      </p>
+                                    ) : null}
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    {item.externalStatus ? (
+                                      <ExternalItemStatusPill
+                                        detail={item.externalStatus.detail}
+                                        kind={item.externalStatus.kind}
+                                        label={item.externalStatus.label}
+                                      />
+                                    ) : null}
+                                    {!isCanceled ? (
+                                      <StatusBadge
+                                        label={getItemStatusLabel(item.status)}
+                                        status={item.status}
+                                      />
+                                    ) : null}
+                                  </div>
+                                </div>
+                                {observation ? (
+                                  <ItemObservationCallout
+                                    className="mt-3"
+                                    observation={observation}
+                                    size="default"
+                                    tone="dark"
+                                  />
+                                ) : null}
+                                <ItemModifierList
+                                  modifiers={item.modifiers ?? []}
+                                  size="compact"
+                                  tone="dark"
+                                />
+                              </div>
+                            );
+                          })()
+                        ))}
+                      </div>
+                    </Card>
+                  </div>
+                );
+              })}
+
+              <Card className="rounded-[2rem] border-[var(--panel-border-strong)] bg-[linear-gradient(180deg,rgba(21,25,29,0.98),rgba(29,33,36,0.98))] p-5 text-white">
+                <Separator className="bg-white/10" />
+                <div className="rounded-[1.6rem] border border-white/10 bg-white/5 p-4">
+                  <div className="mb-3 flex items-center gap-2">
+                    <Eye className="size-4 text-white/55" />
+                    <p className="font-mono text-[11px] uppercase tracking-[0.22em] text-white/55">
+                      Leitura operacional
+                    </p>
+                  </div>
+                  <p className="text-sm leading-6 text-white/75">
+                    O pedido só sai completo quando a sua cozinha e as demais
+                    cozinhas vinculadas estiverem alinhadas em status final.
+                  </p>
+                </div>
+              </Card>
             </div>
-            </Card>
           ) : null}
         </section>
 

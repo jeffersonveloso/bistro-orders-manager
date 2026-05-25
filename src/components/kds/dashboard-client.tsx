@@ -60,6 +60,7 @@ import {
 } from "@/src/components/kds/production-client-contracts";
 import { AreaSwitchButton } from "@/src/components/kds/area-switch-button";
 import { ItemObservationCallout } from "@/src/components/kds/item-observation-callout";
+import { ItemModifierList } from "@/src/components/kds/item-modifier-list";
 import { ItemQuantityPill } from "@/src/components/kds/item-quantity-pill";
 import {
   LocalCancelOrderDialog,
@@ -1667,6 +1668,11 @@ export function DashboardClient({
                                                   tone="light"
                                                 />
                                               ) : null}
+                                              <ItemModifierList
+                                                modifiers={item.modifiers ?? []}
+                                                size="compact"
+                                                tone="light"
+                                              />
                                               {item.externalStatus?.detail ? (
                                                 <p
                                                   className={cn(

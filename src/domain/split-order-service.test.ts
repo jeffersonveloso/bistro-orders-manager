@@ -132,6 +132,58 @@ describe("splitProviderOrder", () => {
     expect(result.items[0]?.name).toBe("Croissant amanteigado do payload");
   });
 
+  it("preserves structured provider additions on the routed item", () => {
+    const result = splitProviderOrder(
+      {
+        externalId: "demo-2b-notes",
+        reference: "Pedido Demo 2B Notes",
+        channel: "test",
+        createdAt: "2026-05-11T10:00:00.000Z",
+        items: [
+          {
+            externalItemId: "item-1",
+            menuItemId: "provider-croissant",
+            name: "Croissant",
+            quantity: 1,
+            modifiers: [
+              {
+                name: "Queijo cremoso",
+                quantity: 1,
+              },
+              {
+                name: "Molho da casa",
+                quantity: 2,
+              },
+            ],
+          },
+        ],
+      },
+      [
+        {
+          kitchenId: testKitchenIds.kitchen2,
+          menuItemId: "local-croissant-id",
+          menuItemName: "Croissant",
+          providerExternalId: "provider-croissant",
+        },
+      ],
+    );
+
+    expect(result.items[0]?.modifiers).toEqual([
+      {
+        name: "Queijo cremoso",
+        quantity: 1,
+        notes: null,
+        status: "active",
+      },
+      {
+        name: "Molho da casa",
+        quantity: 2,
+        notes: null,
+        status: "active",
+      },
+    ]);
+  });
+
   it("falls back to provider item id when the order line has no external routing key", () => {
     const result = splitProviderOrder(
       {
