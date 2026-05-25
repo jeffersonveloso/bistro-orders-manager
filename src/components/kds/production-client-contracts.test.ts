@@ -327,7 +327,9 @@ describe("production client contracts", () => {
       const dashboardMarkup = renderClient(
         createElement(DashboardClient, {
           activeKitchenId: "kitchen-1",
+          canManageKitchens: true,
           initialData: dashboardData,
+          managedKitchenIds: dashboardData.kitchens.map((kitchen) => kitchen.id),
         }),
       );
 
@@ -465,7 +467,9 @@ describe("production client contracts", () => {
       const dashboardMarkup = renderClient(
         createElement(DashboardClient, {
           activeKitchenId: "kitchen-1",
+          canManageKitchens: true,
           initialData: dashboardData,
+          managedKitchenIds: dashboardData.kitchens.map((kitchen) => kitchen.id),
         }),
       );
       const orderDetailMarkup = renderClient(
@@ -531,7 +535,9 @@ describe("production client contracts", () => {
       const dashboardMarkup = renderClient(
         createElement(DashboardClient, {
           activeKitchenId: "kitchen-1",
+          canManageKitchens: true,
           initialData: dashboardData,
+          managedKitchenIds: dashboardData.kitchens.map((kitchen) => kitchen.id),
         }),
       );
       const orderDetailMarkup = renderClient(
@@ -962,6 +968,33 @@ describe("production client contracts", () => {
             },
           ],
         },
+        {
+          id: "kitchen-2",
+          name: "Kitchen 2",
+          description: "Hot line",
+          columns: [
+            {
+              status: "new",
+              label: "Novo",
+              tickets: [makeTicket(77)],
+            },
+            {
+              status: "in_preparation",
+              label: "Em preparo",
+              tickets: [],
+            },
+            {
+              status: "ready",
+              label: "Pronto",
+              tickets: [],
+            },
+            {
+              status: "canceled",
+              label: "Cancelado",
+              tickets: [],
+            },
+          ],
+        },
       ],
     };
 
@@ -974,13 +1007,99 @@ describe("production client contracts", () => {
 
     expect(markup).not.toContain('data-testid="board-column-kitchen-1-new"');
     expect(markup).not.toContain('data-testid="board-column-kitchen-1-canceled"');
+    expect(markup).not.toContain('data-testid="board-column-kitchen-2-new"');
     expect(markup).toContain('data-testid="board-toggle-column-new"');
     expect(markup).toContain('data-testid="board-toggle-column-canceled"');
     expect(markup).toContain('data-testid="board-toggle-sync-alerts"');
     expect(markup).toContain("Alertas ocultos");
     expect(markup).not.toContain('data-testid="board-sync-alerts"');
     expect(markup).toContain('data-testid="board-toggle-kitchen-kitchen-1"');
+    expect(markup).toContain('data-testid="board-toggle-kitchen-kitchen-2"');
     expect(markup).toContain("Cozinha 1");
+    expect(markup).toContain("Cozinha 2");
     expect(markup).not.toContain("Kitchen 1");
+    expect(markup).not.toContain("Kitchen 2");
+  });
+
+  it("shows all kitchens by default for elevated access sessions", () => {
+    const initialData: DashboardData = {
+      generatedAt: "2026-05-13T12:00:00.000Z",
+      metrics: {
+        activeOrders: 2,
+        partiallyReadyOrders: 0,
+        readyToServeOrders: 0,
+      },
+      openSyncExceptions: 0,
+      salonSummary: [],
+      syncAlerts: [],
+      kitchens: [
+        {
+          id: "kitchen-1",
+          name: "Kitchen 1",
+          description: "Cold line",
+          columns: [
+            {
+              status: "new",
+              label: "Novo",
+              tickets: [],
+            },
+            {
+              status: "in_preparation",
+              label: "Em preparo",
+              tickets: [],
+            },
+            {
+              status: "ready",
+              label: "Pronto",
+              tickets: [],
+            },
+            {
+              status: "canceled",
+              label: "Cancelado",
+              tickets: [],
+            },
+          ],
+        },
+        {
+          id: "kitchen-2",
+          name: "Kitchen 2",
+          description: "Hot line",
+          columns: [
+            {
+              status: "new",
+              label: "Novo",
+              tickets: [],
+            },
+            {
+              status: "in_preparation",
+              label: "Em preparo",
+              tickets: [],
+            },
+            {
+              status: "ready",
+              label: "Pronto",
+              tickets: [],
+            },
+            {
+              status: "canceled",
+              label: "Cancelado",
+              tickets: [],
+            },
+          ],
+        },
+      ],
+    };
+
+    const markup = renderClient(
+      createElement(DashboardClient, {
+        activeKitchenId: "kitchen-1",
+        canManageKitchens: true,
+        initialData,
+        managedKitchenIds: ["kitchen-1", "kitchen-2"],
+      }),
+    );
+
+    expect(markup).toContain('data-testid="board-column-kitchen-1-in_preparation"');
+    expect(markup).toContain('data-testid="board-column-kitchen-2-in_preparation"');
   });
 });

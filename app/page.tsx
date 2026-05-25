@@ -26,6 +26,7 @@ export async function loadHomePage(dependencies: HomePageDependencies = {}) {
     canAcknowledgeSyncExceptions: hasElevatedAccess,
     canForceLocalCancel: hasElevatedAccess,
     canManageKitchens: hasElevatedAccess,
+    dashboardPreferenceScopeKey: `${session.role}:${session.areaId}:${session.issuedAt}`,
     initialData,
     managedKitchenIds: hasElevatedAccess
       ? initialData.kitchens.map((kitchen) => kitchen.id)
@@ -39,6 +40,7 @@ export default async function Home() {
     canAcknowledgeSyncExceptions,
     canForceLocalCancel,
     canManageKitchens,
+    dashboardPreferenceScopeKey,
     initialData,
     managedKitchenIds,
   } = await loadHomePage();
@@ -51,6 +53,8 @@ export default async function Home() {
       canManageKitchens={canManageKitchens}
       initialData={initialData}
       managedKitchenIds={managedKitchenIds}
+      preferenceScopeKey={dashboardPreferenceScopeKey}
+      key={dashboardPreferenceScopeKey}
     />
   );
 }

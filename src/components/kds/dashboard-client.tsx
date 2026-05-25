@@ -142,7 +142,7 @@ const defaultColumnVisibility: Record<BoardColumnStatus, boolean> = {
 const boardColumnStatuses = Object.keys(
   defaultColumnVisibility,
 ) as BoardColumnStatus[];
-const dashboardPreferencesStorageKey = "bistro-dashboard-preferences";
+const dashboardPreferencesStorageKeyPrefix = "bistro-dashboard-preferences";
 const boardColumnMinWidthRem = 22;
 const defaultNewOrderSoundEnabled = true;
 const defaultShowSyncAlerts = false;
@@ -170,14 +170,22 @@ function getNewOrderNotificationLabel(count: number) {
   return `${count} novos pedidos aguardando leitura`;
 }
 
-function readDashboardPreferences(): DashboardPreferences | null {
+function getDashboardPreferencesStorageKey(scopeKey?: string) {
+  const normalizedScopeKey = scopeKey?.trim();
+
+  return normalizedScopeKey
+    ? `${dashboardPreferencesStorageKeyPrefix}:${normalizedScopeKey}`
+    : dashboardPreferencesStorageKeyPrefix;
+}
+
+function readDashboardPreferences(scopeKey?: string): DashboardPreferences | null {
   if (typeof window === "undefined") {
     return null;
   }
 
   try {
     const rawValue = window.sessionStorage.getItem(
-      dashboardPreferencesStorageKey,
+      getDashboardPreferencesStorageKey(scopeKey),
     );
 
     if (!rawValue) {
@@ -192,14 +200,17 @@ function readDashboardPreferences(): DashboardPreferences | null {
   }
 }
 
-function writeDashboardPreferences(preferences: DashboardPreferences) {
+function writeDashboardPreferences(
+  preferences: DashboardPreferences,
+  scopeKey?: string,
+) {
   if (typeof window === "undefined") {
     return;
   }
 
   try {
     window.sessionStorage.setItem(
-      dashboardPreferencesStorageKey,
+      getDashboardPreferencesStorageKey(scopeKey),
       JSON.stringify(preferences),
     );
   } catch {
@@ -305,22 +316,88 @@ function readDashboardPreferencesFromUrl(
   return Object.keys(preferences).length > 0 ? preferences : null;
 }
 
+function buildDefaultKitchenVisibility(
+  availableKitchenIds: readonly KitchenAreaId[],
+  activeKitchenId: KitchenAreaId,
+  showAllKitchensByDefault: boolean,
+) {
+  const baseKitchenIds =
+    availableKitchenIds.length > 0
+      ? availableKitchenIds
+      : [activeKitchenId];
+
+  return Object.fromEntries(
+    baseKitchenIds.map((kitchenId) => [
+      kitchenId,
+      showAllKitchensByDefault || kitchenId === activeKitchenId,
+    ]),
+  ) as Partial<Record<KitchenAreaId, boolean>>;
+}
+
+function resolveDashboardKitchenVisibility(
+  kitchenVisibility: DashboardPreferences["kitchenVisibility"],
+  availableKitchenIds: readonly KitchenAreaId[],
+  activeKitchenId: KitchenAreaId,
+  showAllKitchensByDefault: boolean,
+) {
+  const resolvedVisibility = buildDefaultKitchenVisibility(
+    availableKitchenIds,
+    activeKitchenId,
+    showAllKitchensByDefault,
+  );
+
+  if (!kitchenVisibility) {
+    return resolvedVisibility;
+  }
+
+  for (const kitchenId of availableKitchenIds) {
+    const explicitValue = kitchenVisibility[kitchenId];
+
+    if (typeof explicitValue === "boolean") {
+      resolvedVisibility[kitchenId] = explicitValue;
+    }
+  }
+
+  return resolvedVisibility;
+}
+
 function buildDashboardSearchParams(
   preferences: DashboardPreferences,
   availableKitchenIds: readonly KitchenAreaId[],
+  {
+    activeKitchenId,
+    showAllKitchensByDefault,
+  }: {
+    activeKitchenId: KitchenAreaId;
+    showAllKitchensByDefault: boolean;
+  },
 ) {
   const searchParams = new URLSearchParams();
   const resolvedColumnVisibility =
     sanitizeDashboardColumnVisibility(preferences.columnVisibility) ??
     defaultColumnVisibility;
-  const resolvedKitchenVisibility = preferences.kitchenVisibility ?? {};
+  const defaultKitchenVisibility = buildDefaultKitchenVisibility(
+    availableKitchenIds,
+    activeKitchenId,
+    showAllKitchensByDefault,
+  );
+  const resolvedKitchenVisibility = resolveDashboardKitchenVisibility(
+    preferences.kitchenVisibility,
+    availableKitchenIds,
+    activeKitchenId,
+    showAllKitchensByDefault,
+  );
   const hasNonDefaultColumns = boardColumnStatuses.some(
     (status) =>
       (resolvedColumnVisibility[status] ?? defaultColumnVisibility[status]) !==
       defaultColumnVisibility[status],
   );
+  const hasNonDefaultKitchenVisibility = availableKitchenIds.some(
+    (kitchenId) =>
+      resolvedKitchenVisibility[kitchenId] !== defaultKitchenVisibility[kitchenId],
+  );
   const visibleKitchenIds = availableKitchenIds.filter(
-    (kitchenId) => resolvedKitchenVisibility[kitchenId] ?? true,
+    (kitchenId) => resolvedKitchenVisibility[kitchenId],
   );
 
   if (preferences.customerFilter) {
@@ -350,7 +427,7 @@ function buildDashboardSearchParams(
     );
   }
 
-  if (visibleKitchenIds.length !== availableKitchenIds.length) {
+  if (hasNonDefaultKitchenVisibility) {
     searchParams.set(
       "kitchens",
       visibleKitchenIds.length > 0 ? visibleKitchenIds.join(",") : "none",
@@ -363,6 +440,13 @@ function buildDashboardSearchParams(
 function writeDashboardPreferencesToUrl(
   preferences: DashboardPreferences,
   availableKitchenIds: readonly KitchenAreaId[],
+  {
+    activeKitchenId,
+    showAllKitchensByDefault,
+  }: {
+    activeKitchenId: KitchenAreaId;
+    showAllKitchensByDefault: boolean;
+  },
 ) {
   if (typeof window === "undefined") {
     return;
@@ -371,6 +455,10 @@ function writeDashboardPreferencesToUrl(
   const searchParams = buildDashboardSearchParams(
     preferences,
     availableKitchenIds,
+    {
+      activeKitchenId,
+      showAllKitchensByDefault,
+    },
   );
   const nextSearch = searchParams.toString();
   const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}`;
@@ -412,6 +500,7 @@ export function DashboardClient({
   canManageKitchens = false,
   initialData,
   managedKitchenIds = [activeKitchenId],
+  preferenceScopeKey,
 }: {
   activeKitchenId: KitchenAreaId;
   canAcknowledgeSyncExceptions?: boolean;
@@ -419,9 +508,17 @@ export function DashboardClient({
   canManageKitchens?: boolean;
   initialData?: DashboardData;
   managedKitchenIds?: readonly KitchenAreaId[];
+  preferenceScopeKey?: string;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const showAllKitchensByDefault = canManageKitchens;
+  const initialAvailableKitchenIds =
+    initialData?.kitchens.map((kitchen) => kitchen.id) ??
+    (managedKitchenIds.length > 0 ? [...managedKitchenIds] : [activeKitchenId]);
+  const resolvedPreferenceScopeKey =
+    preferenceScopeKey?.trim() ||
+    `${showAllKitchensByDefault ? "elevated" : "station"}:${activeKitchenId}`;
   const [busyTicketId, setBusyTicketId] = useState<string | null>(null);
   const [customerFilter, setCustomerFilter] = useState("");
   const [referenceFilter, setReferenceFilter] = useState("");
@@ -430,7 +527,13 @@ export function DashboardClient({
   );
   const [kitchenVisibility, setKitchenVisibility] = useState<
     Partial<Record<KitchenAreaId, boolean>>
-  >({});
+  >(() =>
+    buildDefaultKitchenVisibility(
+      initialAvailableKitchenIds,
+      activeKitchenId,
+      showAllKitchensByDefault,
+    ),
+  );
   const [showSyncAlerts, setShowSyncAlerts] = useState(defaultShowSyncAlerts);
   const [showFilterPanel, setShowFilterPanel] = useState(true);
   const [pageSize, setPageSize] = useState<4 | 6 | 8>(8);
@@ -675,6 +778,8 @@ export function DashboardClient({
     getProtectedSurfaceFeedback(acknowledgeSyncExceptionMutation.error);
 
   useEffect(() => {
+    preferencesHydratedRef.current = false;
+
     const applyDashboardPreferences = (preferences: DashboardPreferences | null) => {
       if (!preferences) {
         return;
@@ -729,24 +834,33 @@ export function DashboardClient({
       }
     };
 
-    applyDashboardPreferences(readDashboardPreferences());
+    applyDashboardPreferences(readDashboardPreferences(resolvedPreferenceScopeKey));
     applyDashboardPreferences(readDashboardPreferencesFromUrl(availableKitchenIds));
     preferencesHydratedRef.current = true;
-  }, [availableKitchenIdKey, availableKitchenIds]);
+  }, [
+    activeKitchenId,
+    availableKitchenIdKey,
+    availableKitchenIds,
+    resolvedPreferenceScopeKey,
+    showAllKitchensByDefault,
+  ]);
 
   useEffect(() => {
     if (!preferencesHydratedRef.current) {
       return;
     }
 
-    writeDashboardPreferences({
-      columnVisibility: sanitizeDashboardColumnVisibility(columnVisibility),
-      customerFilter,
-      kitchenVisibility,
-      pageSize,
-      referenceFilter,
-      showFilterPanel,
-    });
+    writeDashboardPreferences(
+      {
+        columnVisibility: sanitizeDashboardColumnVisibility(columnVisibility),
+        customerFilter,
+        kitchenVisibility,
+        pageSize,
+        referenceFilter,
+        showFilterPanel,
+      },
+      resolvedPreferenceScopeKey,
+    );
     writeDashboardPreferencesToUrl(
       {
         columnVisibility: sanitizeDashboardColumnVisibility(columnVisibility),
@@ -757,8 +871,13 @@ export function DashboardClient({
         showFilterPanel,
       },
       availableKitchenIds,
+      {
+        activeKitchenId,
+        showAllKitchensByDefault,
+      },
     );
   }, [
+    activeKitchenId,
     availableKitchenIdKey,
     availableKitchenIds,
     columnVisibility,
@@ -766,7 +885,9 @@ export function DashboardClient({
     kitchenVisibility,
     pageSize,
     referenceFilter,
+    resolvedPreferenceScopeKey,
     showFilterPanel,
+    showAllKitchensByDefault,
   ]);
 
   useEffect(() => {
@@ -902,8 +1023,14 @@ export function DashboardClient({
   const normalizedReferenceFilter = normalizeFilterValue(deferredReferenceFilter);
   const hasActiveFilters =
     normalizedCustomerFilter.length > 0 || normalizedReferenceFilter.length > 0;
+  const resolvedKitchenVisibility = resolveDashboardKitchenVisibility(
+    kitchenVisibility,
+    availableKitchenIds,
+    activeKitchenId,
+    showAllKitchensByDefault,
+  );
   const filteredKitchens = prioritizedKitchens
-    .filter((kitchen) => kitchenVisibility[kitchen.id] ?? true)
+    .filter((kitchen) => resolvedKitchenVisibility[kitchen.id])
     .map((kitchen) => ({
       ...kitchen,
       columns: kitchen.columns
@@ -967,18 +1094,22 @@ export function DashboardClient({
       acknowledgeTrackedKitchenOrder(current, orderId),
     );
 
-    const returnTo = (() => {
-      const searchParams = buildDashboardSearchParams(
-        {
-          columnVisibility,
-          customerFilter,
+      const returnTo = (() => {
+        const searchParams = buildDashboardSearchParams(
+          {
+            columnVisibility,
+            customerFilter,
           kitchenVisibility,
-          pageSize,
-          referenceFilter,
-          showFilterPanel,
-        },
-        availableKitchenIds,
-      );
+            pageSize,
+            referenceFilter,
+            showFilterPanel,
+          },
+          availableKitchenIds,
+          {
+            activeKitchenId,
+            showAllKitchensByDefault,
+          },
+        );
       const search = searchParams.toString();
 
       if (typeof window === "undefined") {
@@ -1315,7 +1446,7 @@ export function DashboardClient({
                   </span>
                   <div className="flex flex-wrap gap-2">
                     {prioritizedKitchens.map((kitchen) => {
-                      const visible = kitchenVisibility[kitchen.id] ?? true;
+                      const visible = resolvedKitchenVisibility[kitchen.id];
 
                       return (
                         <Button
