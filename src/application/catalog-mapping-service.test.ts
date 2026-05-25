@@ -242,7 +242,7 @@ describe("catalog mapping service", () => {
 
       expect(data.metrics.totalMappings).toBeGreaterThan(0);
       expect(data.pendingProviderItems).toHaveLength(2);
-        expect(data.pendingProviderItems).toEqual(
+      expect(data.pendingProviderItems).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
             providerItemId: "provider-item-club-sandwich",
@@ -260,6 +260,67 @@ describe("catalog mapping service", () => {
           }),
         ]),
       );
+    } finally {
+      context.close();
+    }
+  });
+
+  it("does not flag snapshot items as pending when the mapping already matches by provider item id", () => {
+    const context = createProductionTestContext({
+      initialKitchenMappings: [
+        {
+          kitchenId: "kitchen-2",
+          menuItemId: "uuid-club-sandwich",
+          menuItemName: "Club Sandwich",
+          providerItemId: "provider-item-club-sandwich",
+          providerExternalId: null,
+        },
+      ],
+    });
+
+    try {
+      context.repository.upsertProviderOrder({
+        provider: "anota_ai",
+        externalOrderId: "anota-502",
+        providerStatus: "in_production",
+        lifecycle: "confirmed_ready",
+        snapshotHash: "hash-502",
+        snapshot: createSnapshot("anota-502", {
+          items: [
+            {
+              externalItemId: "anota-502-club",
+              providerItemId: "provider-item-club-sandwich",
+              catalogExternalId: "club-sandwich-do-provider",
+              name: "Club Sandwich",
+              quantity: 1,
+              modifiers: [],
+            },
+            {
+              externalItemId: "anota-502-brownie",
+              providerItemId: "provider-item-brownie",
+              catalogExternalId: "brownie",
+              name: "Brownie",
+              quantity: 1,
+              modifiers: [],
+            },
+          ],
+        }),
+        lastSeenAt: "2026-05-12T12:00:00.000Z",
+        lastAppliedAt: "2026-05-12T12:01:00.000Z",
+        importedOrderId: null,
+      });
+
+      const data = getCatalogMappingPageData(context.repository);
+
+      expect(data.pendingProviderItems).toHaveLength(1);
+      expect(data.pendingProviderItems).toEqual([
+        expect.objectContaining({
+          providerItemId: "provider-item-brownie",
+          providerExternalId: "brownie",
+          latestName: "Brownie",
+          status: "needs_mapping",
+        }),
+      ]);
     } finally {
       context.close();
     }

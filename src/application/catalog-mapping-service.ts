@@ -566,20 +566,8 @@ function collectPendingProviderItems(
   snapshots: ProviderOrderSnapshot[],
   mappings: MenuItemKitchenMapping[],
 ): CatalogPendingProviderItem[] {
-  const mappingsByProviderExternalId = new Map(
-    mappings.map((mapping) => [
-      mapping.providerExternalId ?? mapping.menuItemId,
-      mapping,
-    ]),
-  );
-  const mappingsByProviderItemId = new Map(
-    mappings
-      .filter((mapping) => typeof mapping.providerItemId === "string")
-      .map((mapping) => [
-        mapping.providerItemId as string,
-        mapping,
-      ]),
-  );
+  const { byProviderExternalId, byProviderItemId } =
+    buildProviderMappingIndex(mappings);
   const observations = new Map<
     string,
     {
@@ -604,28 +592,34 @@ function collectPendingProviderItems(
 
   for (const snapshot of snapshots) {
     for (const item of snapshot.items) {
-      if (
-        item.catalogExternalId &&
-        mappingsByProviderExternalId.has(item.catalogExternalId)
-      ) {
+      const providerItemId = normalizeProviderLookupKey(item.providerItemId);
+      const providerExternalId = normalizeProviderLookupKey(
+        item.catalogExternalId,
+      );
+
+      if (providerItemId && byProviderItemId.has(providerItemId)) {
+        continue;
+      }
+
+      if (providerExternalId && byProviderExternalId.has(providerExternalId)) {
         continue;
       }
 
       const normalizedName = item.name.trim();
-      const existingByProviderItemId = item.providerItemId
-        ? mappingsByProviderItemId.get(item.providerItemId)
+      const existingByProviderItemId = providerItemId
+        ? byProviderItemId.get(providerItemId)
         : undefined;
-      const key = item.providerItemId
-        ? `${snapshot.provider}:item:${item.providerItemId}`
-        : item.catalogExternalId
-        ? `${snapshot.provider}:external:${item.catalogExternalId}`
+      const key = providerItemId
+        ? `${snapshot.provider}:item:${providerItemId}`
+        : providerExternalId
+        ? `${snapshot.provider}:external:${providerExternalId}`
         : `${snapshot.provider}:missing:${normalizeLooseKey(normalizedName)}`;
       const existing = observations.get(key);
 
       if (!existing) {
         observations.set(key, {
-          providerExternalId: item.catalogExternalId,
-          providerItemId: item.providerItemId ?? null,
+          providerExternalId,
+          providerItemId,
           lastSeenAt: snapshot.providerUpdatedAt,
           latestDescription: null,
           latestName: normalizedName,
@@ -640,9 +634,9 @@ function collectPendingProviderItems(
               },
             ],
           ]),
-          status: item.catalogExternalId ? "needs_mapping" : "missing_external_id",
+          status: providerExternalId ? "needs_mapping" : "missing_external_id",
           suggestedMenuItemId:
-            existingByProviderItemId?.menuItemId ?? item.catalogExternalId,
+            existingByProviderItemId?.menuItemId ?? providerExternalId,
         });
 
         continue;
@@ -653,9 +647,9 @@ function collectPendingProviderItems(
         existing.latestName = normalizedName;
       }
 
-      existing.providerItemId = existing.providerItemId ?? item.providerItemId ?? null;
+      existing.providerItemId = existing.providerItemId ?? providerItemId;
       existing.providerExternalId =
-        existing.providerExternalId ?? item.catalogExternalId;
+        existing.providerExternalId ?? providerExternalId;
 
       existing.sourceOrders.set(snapshot.externalOrderId, {
         externalOrderId: snapshot.externalOrderId,
@@ -690,42 +684,30 @@ function collectPendingProviderCatalogItems(
   catalogItems: ProviderCatalogItem[],
   mappings: MenuItemKitchenMapping[],
 ): CatalogPendingProviderItem[] {
-  const mappingsByProviderExternalId = new Map(
-    mappings.map((mapping) => [
-      mapping.providerExternalId ?? mapping.menuItemId,
-      mapping,
-    ]),
-  );
-  const mappingsByProviderItemId = new Map(
-    mappings
-      .filter((mapping) => typeof mapping.providerItemId === "string")
-      .map((mapping) => [
-        mapping.providerItemId as string,
-        mapping,
-      ]),
-  );
+  const { byProviderExternalId, byProviderItemId } =
+    buildProviderMappingIndex(mappings);
   const observations = new Map<string, CatalogPendingProviderItem>();
 
   for (const item of catalogItems) {
-    if (mappingsByProviderItemId.has(item.providerItemId)) {
+    const providerItemId = normalizeProviderLookupKey(item.providerItemId);
+    const providerExternalId = normalizeProviderLookupKey(item.providerExternalId);
+
+    if (providerItemId && byProviderItemId.has(providerItemId)) {
       continue;
     }
 
-    if (
-      item.providerExternalId &&
-      mappingsByProviderExternalId.has(item.providerExternalId)
-    ) {
+    if (providerExternalId && byProviderExternalId.has(providerExternalId)) {
       continue;
     }
 
-    const existingByProviderItemId = mappingsByProviderItemId.get(
-      item.providerItemId,
-    );
+    const existingByProviderItemId = providerItemId
+      ? byProviderItemId.get(providerItemId)
+      : undefined;
     const key =
-      item.providerItemId.trim().length > 0
-        ? `${item.provider}:item:${item.providerItemId}`
-        : item.providerExternalId
-        ? `${item.provider}:external:${item.providerExternalId}`
+      providerItemId
+        ? `${item.provider}:item:${providerItemId}`
+        : providerExternalId
+        ? `${item.provider}:external:${providerExternalId}`
         : `${item.provider}:missing:${normalizeLooseKey(item.name)}`;
     const existing = observations.get(key);
 
@@ -733,13 +715,13 @@ function collectPendingProviderCatalogItems(
       observations.set(key, {
         key,
         provider: item.provider,
-        providerItemId: item.providerItemId,
-        providerExternalId: item.providerExternalId,
+        providerItemId,
+        providerExternalId,
         suggestedMenuItemId:
-          existingByProviderItemId?.menuItemId ?? item.providerExternalId,
+          existingByProviderItemId?.menuItemId ?? providerExternalId,
         latestName: item.name.trim(),
         latestDescription: normalizeOptionalCatalogDescription(item.description),
-        status: item.providerExternalId ? "needs_mapping" : "missing_external_id",
+        status: providerExternalId ? "needs_mapping" : "missing_external_id",
         lastSeenAt: item.updatedAt,
         seenOrderCount: 0,
         sourceOrders: [],
@@ -757,7 +739,7 @@ function collectPendingProviderCatalogItems(
     }
 
     existing.providerExternalId =
-      existing.providerExternalId ?? item.providerExternalId;
+      existing.providerExternalId ?? providerExternalId;
     existing.latestDescription =
       existing.latestDescription ??
       normalizeOptionalCatalogDescription(item.description);
@@ -866,10 +848,41 @@ function normalizeLooseKey(value: string) {
   return value.trim().toLowerCase().replace(/\s+/g, "-");
 }
 
+function normalizeProviderLookupKey(value: unknown) {
+  return typeof value === "string" && value.trim().length > 0
+    ? value.trim()
+    : null;
+}
+
 function normalizeOptionalCatalogDescription(value: unknown) {
   return typeof value === "string" && value.trim().length > 0
     ? value.trim()
     : null;
+}
+
+function buildProviderMappingIndex(mappings: MenuItemKitchenMapping[]) {
+  const byProviderExternalId = new Map<string, MenuItemKitchenMapping>();
+  const byProviderItemId = new Map<string, MenuItemKitchenMapping>();
+
+  for (const mapping of mappings) {
+    const providerExternalId = normalizeProviderLookupKey(
+      mapping.providerExternalId ?? mapping.menuItemId,
+    );
+    const providerItemId = normalizeProviderLookupKey(mapping.providerItemId);
+
+    if (providerExternalId) {
+      byProviderExternalId.set(providerExternalId, mapping);
+    }
+
+    if (providerItemId) {
+      byProviderItemId.set(providerItemId, mapping);
+    }
+  }
+
+  return {
+    byProviderExternalId,
+    byProviderItemId,
+  };
 }
 
 function buildProviderCatalogIndex(catalogItems: ProviderCatalogItem[]) {
@@ -877,12 +890,15 @@ function buildProviderCatalogIndex(catalogItems: ProviderCatalogItem[]) {
   const byProviderItemId = new Map<string, ProviderCatalogItem>();
 
   for (const item of catalogItems) {
-    if (item.providerItemId.trim().length > 0) {
-      byProviderItemId.set(item.providerItemId, item);
+    const providerItemId = normalizeProviderLookupKey(item.providerItemId);
+    const providerExternalId = normalizeProviderLookupKey(item.providerExternalId);
+
+    if (providerItemId) {
+      byProviderItemId.set(providerItemId, item);
     }
 
-    if (item.providerExternalId?.trim()) {
-      byProviderExternalId.set(item.providerExternalId, item);
+    if (providerExternalId) {
+      byProviderExternalId.set(providerExternalId, item);
     }
   }
 
@@ -896,9 +912,11 @@ function findProviderCatalogItemForMapping(
   mapping: MenuItemKitchenMapping,
   providerCatalogIndex: ReturnType<typeof buildProviderCatalogIndex>,
 ) {
-  if (mapping.providerItemId) {
+  const providerItemId = normalizeProviderLookupKey(mapping.providerItemId);
+
+  if (providerItemId) {
     const providerCatalogItem = providerCatalogIndex.byProviderItemId.get(
-      mapping.providerItemId,
+      providerItemId,
     );
 
     if (providerCatalogItem) {
@@ -906,10 +924,10 @@ function findProviderCatalogItemForMapping(
     }
   }
 
-  if (mapping.providerExternalId) {
-    return providerCatalogIndex.byProviderExternalId.get(
-      mapping.providerExternalId,
-    );
+  const providerExternalId = normalizeProviderLookupKey(mapping.providerExternalId);
+
+  if (providerExternalId) {
+    return providerCatalogIndex.byProviderExternalId.get(providerExternalId);
   }
 
   return undefined;

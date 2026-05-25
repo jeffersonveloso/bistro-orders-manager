@@ -112,6 +112,35 @@ function protectProviderValue(value: string | null) {
   return `Protegida • ${value.slice(0, 4)}…${value.slice(-4)}`;
 }
 
+function normalizeProviderLookupValue(value: string | null | undefined) {
+  return typeof value === "string" && value.trim().length > 0
+    ? value.trim()
+    : null;
+}
+
+function matchesPendingItemToSavedMapping(
+  item: CatalogPendingProviderItem,
+  result: UpsertCatalogMappingResult["mapping"],
+) {
+  const pendingProviderItemId = normalizeProviderLookupValue(item.providerItemId);
+  const pendingProviderExternalId = normalizeProviderLookupValue(
+    item.providerExternalId,
+  );
+  const savedProviderItemId = normalizeProviderLookupValue(result.providerItemId);
+  const savedProviderExternalId = normalizeProviderLookupValue(
+    result.providerExternalId,
+  );
+
+  return (
+    (pendingProviderItemId !== null &&
+      savedProviderItemId !== null &&
+      pendingProviderItemId === savedProviderItemId) ||
+    (pendingProviderExternalId !== null &&
+      savedProviderExternalId !== null &&
+      pendingProviderExternalId === savedProviderExternalId)
+  );
+}
+
 function generateBistroDraftId() {
   if (
     typeof globalThis.crypto !== "undefined" &&
@@ -300,7 +329,7 @@ export function CatalogMappingsClient({
         return {
           ...current,
           pendingProviderItems: current.pendingProviderItems.filter(
-            (item) => item.providerExternalId !== variables.providerExternalId,
+            (item) => !matchesPendingItemToSavedMapping(item, result.mapping),
           ),
         };
       });
