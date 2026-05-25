@@ -455,7 +455,7 @@ function applyChangedException({
     buildAppliedSplitOrderResult({
       aggregate,
       appliedAt,
-      exception,
+      changeDetails: exception.details,
       nextSplitOrder,
     }),
   );
@@ -480,12 +480,12 @@ function applyChangedException({
 function buildAppliedSplitOrderResult({
   aggregate,
   appliedAt,
-  exception,
+  changeDetails,
   nextSplitOrder,
 }: {
   aggregate: OrderAggregate;
   appliedAt: string;
-  exception: SyncExceptionRecord;
+  changeDetails: unknown;
   nextSplitOrder: SplitOrderResult;
 }) {
   const existingItemsByExternalId = new Map(
@@ -494,9 +494,16 @@ function buildAppliedSplitOrderResult({
   const existingTicketsByKitchenId = new Map(
     aggregate.tickets.map((ticket) => [ticket.kitchenId, ticket] as const),
   );
-  const addedExternalItemIds = collectAddedExternalItemIdsFromException(exception);
-  const itemsRequiringReset = collectItemResetsFromException(exception, aggregate);
-  const removedItems = collectRemovedItemsFromException(exception, aggregate);
+  const addedExternalItemIds =
+    collectAddedExternalItemIdsFromChangeDetails(changeDetails);
+  const itemsRequiringReset = collectItemResetsFromChangeDetails(
+    changeDetails,
+    aggregate,
+  );
+  const removedItems = collectRemovedItemsFromChangeDetails(
+    changeDetails,
+    aggregate,
+  );
   const nextItems = nextSplitOrder.items.map((item) => {
     const existingItem = existingItemsByExternalId.get(item.externalItemId);
 
@@ -608,17 +615,21 @@ function mergeAppliedModifiers({
 }
 
 function buildOperationalModifierKey(
-  modifier: Pick<OrderItemModifierRecord, "name">,
+  modifier: Pick<OrderItemModifierRecord, "name" | "notes" | "quantity">,
 ) {
-  return modifier.name.trim().toLocaleLowerCase("pt-BR");
+  return buildModifierSortKey({
+    name: modifier.name.trim(),
+    notes: normalizeNullableText(modifier.notes),
+    quantity: modifier.quantity,
+  });
 }
 
-function collectAddedExternalItemIdsFromException(exception: SyncExceptionRecord) {
-  if (!isRecord(exception.details)) {
+function collectAddedExternalItemIdsFromChangeDetails(details: unknown) {
+  if (!isRecord(details)) {
     return new Set<string>();
   }
 
-  const diffs = Array.isArray(exception.details.diffs) ? exception.details.diffs : [];
+  const diffs = Array.isArray(details.diffs) ? details.diffs : [];
   const externalItemIds = new Set<string>();
 
   for (const rawDiff of diffs) {
@@ -643,15 +654,15 @@ function collectAddedExternalItemIdsFromException(exception: SyncExceptionRecord
   return externalItemIds;
 }
 
-function collectItemResetsFromException(
-  exception: SyncExceptionRecord,
+function collectItemResetsFromChangeDetails(
+  details: unknown,
   aggregate: OrderAggregate,
 ) {
-  if (!isRecord(exception.details)) {
+  if (!isRecord(details)) {
     return new Set<string>();
   }
 
-  const diffs = Array.isArray(exception.details.diffs) ? exception.details.diffs : [];
+  const diffs = Array.isArray(details.diffs) ? details.diffs : [];
   const itemIds = new Set<string>();
 
   for (const rawDiff of diffs) {
@@ -675,15 +686,15 @@ function collectItemResetsFromException(
   return itemIds;
 }
 
-function collectRemovedItemsFromException(
-  exception: SyncExceptionRecord,
+function collectRemovedItemsFromChangeDetails(
+  details: unknown,
   aggregate: OrderAggregate,
 ) {
-  if (!isRecord(exception.details)) {
+  if (!isRecord(details)) {
     return [] as OrderAggregate["items"];
   }
 
-  const diffs = Array.isArray(exception.details.diffs) ? exception.details.diffs : [];
+  const diffs = Array.isArray(details.diffs) ? details.diffs : [];
   const removedItems = new Map<string, OrderAggregate["items"][number]>();
 
   for (const rawDiff of diffs) {
@@ -788,6 +799,99 @@ function doesDiffRequireItemReset(
     default:
       return false;
   }
+}
+
+function shouldAutoApplyRelevantChange(change: RelevantChangeResult) {
+  return (
+    change.diffs.length > 0 &&
+    change.diffs.every((diff) =>
+      isAutoApplicableRelevantChangeDiff(diff, change.current),
+    )
+  );
+}
+
+function isAutoApplicableRelevantChangeDiff(
+  diff: RelevantChangeDiff,
+  current: SnapshotComparisonState,
+) {
+  switch (diff.type) {
+    case "item_removed":
+      return (
+        typeof diff.externalItemId === "string" &&
+        !current.items.some(
+          (item) => item.externalItemId === diff.externalItemId,
+        )
+      );
+    case "modifiers_changed":
+      return isRemovalOnlyModifierDiff(diff.before, diff.after);
+    default:
+      return false;
+  }
+}
+
+function isRemovalOnlyModifierDiff(before: unknown, after: unknown) {
+  const beforeModifiers = readSnapshotComparisonModifiers(before);
+  const afterModifiers = readSnapshotComparisonModifiers(after);
+
+  if (beforeModifiers.length === 0 || afterModifiers.length >= beforeModifiers.length) {
+    return false;
+  }
+
+  const remainingBeforeCounts = buildModifierKeyCountMap(beforeModifiers);
+
+  for (const modifier of afterModifiers) {
+    const key = buildModifierSortKey(modifier);
+    const currentCount = remainingBeforeCounts.get(key) ?? 0;
+
+    if (currentCount <= 0) {
+      return false;
+    }
+
+    remainingBeforeCounts.set(key, currentCount - 1);
+  }
+
+  return true;
+}
+
+function readSnapshotComparisonModifiers(value: unknown) {
+  if (!Array.isArray(value)) {
+    return [] as SnapshotComparisonModifier[];
+  }
+
+  return value.flatMap((entry) => {
+    if (!isRecord(entry)) {
+      return [];
+    }
+
+    const name = normalizeOptionalString(
+      typeof entry.name === "string" ? entry.name : null,
+    );
+
+    if (!name) {
+      return [];
+    }
+
+    return [
+      {
+        name,
+        notes: normalizeNullableText(
+          typeof entry.notes === "string" ? entry.notes : null,
+        ),
+        quantity: asNullableNumber(entry.quantity),
+      } satisfies SnapshotComparisonModifier,
+    ];
+  });
+}
+
+function buildModifierKeyCountMap(modifiers: SnapshotComparisonModifier[]) {
+  const counts = new Map<string, number>();
+
+  for (const modifier of modifiers) {
+    const key = buildModifierSortKey(modifier);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+
+  return counts;
 }
 
 function resolveAppliedItemStatus(
@@ -994,6 +1098,7 @@ function syncCanonicalSnapshot({
     return applyImportedSnapshot({
       context,
       importedContext,
+      provider,
       repository,
       snapshot,
     });
@@ -1121,11 +1226,13 @@ function applyNotYetImportedSnapshot({
 function applyImportedSnapshot({
   context,
   importedContext,
+  provider,
   repository,
   snapshot,
 }: {
   context: CandidateContext;
   importedContext: ImportedOrderContext;
+  provider: OrderSyncProviderPort;
   repository: ProviderSyncRepositoryBundle;
   snapshot: ProviderOrderSnapshot;
 }): CandidateResult {
@@ -1256,6 +1363,46 @@ function applyImportedSnapshot({
       exceptionKind: null,
       importedCount: 0,
       ignoredCount: 1,
+      exceptionCount: 0,
+      resolvedExceptionCount,
+      errorCount: 0,
+      technicalFailure: false,
+    };
+  }
+
+  if (shouldAutoApplyRelevantChange(relevantChange)) {
+    repository.replaceImportedOrder(
+      buildAppliedSplitOrderResult({
+        aggregate: importedContext.aggregate,
+        appliedAt: context.syncedAt,
+        changeDetails: {
+          diffs: relevantChange.diffs,
+        },
+        nextSplitOrder: splitProviderOrder(
+          normalizeSnapshotOrThrow(provider, snapshot),
+          repository.listKitchenMappings(),
+        ),
+      }),
+    );
+
+    resolvedExceptionCount += resolveMatchingExceptionIfPresent(repository, {
+      externalOrderId: snapshot.externalOrderId,
+      kind: "changed_externally",
+      orderId: importedContext.importedOrderId,
+      provider: snapshot.provider,
+      resolvedVia: "sync_apply_success",
+      resolutionNote:
+        "Provider removals and cancellations were applied automatically to the local production order.",
+    });
+
+    return {
+      outcome: "applied",
+      externalOrderId: snapshot.externalOrderId,
+      orderId: importedContext.importedOrderId,
+      exceptionId: null,
+      exceptionKind: null,
+      importedCount: 0,
+      ignoredCount: 0,
       exceptionCount: 0,
       resolvedExceptionCount,
       errorCount: 0,

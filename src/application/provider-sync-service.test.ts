@@ -1099,7 +1099,7 @@ describe("provider sync service", () => {
     }
   });
 
-  it("keeps removed provider items visible as externally canceled after applying the change", async () => {
+  it("applies removed provider items automatically and keeps them visible as externally canceled", async () => {
     const snapshot = createSnapshot("external-apply-removed-item");
     const provider = createMutableSyncProvider([snapshot]);
     const context = createProductionTestContext();
@@ -1132,26 +1132,12 @@ describe("provider sync service", () => {
         }),
       );
 
-      await service.handleWebhook({
+      const changed = await service.handleWebhook({
         provider: "anota_ai",
         deliveryKey: "delivery-apply-removed-item-2",
         eventType: "order.updated",
         externalOrderId: snapshot.externalOrderId,
         payload: { id: snapshot.externalOrderId },
-      });
-
-      const changedException = context.repository
-        .listSyncExceptionsForOrder(imported.orderId!)
-        .find((exception) => exception.kind === "changed_externally");
-
-      if (!changedException) {
-        throw new Error("Expected changed_externally exception before applying");
-      }
-
-      await service.applyChangedException({
-        appliedVia: "manager_apply",
-        exceptionId: changedException.id,
-        orderId: imported.orderId!,
       });
 
       const aggregate = context.repository.getOrderAggregate(imported.orderId!);
@@ -1165,6 +1151,13 @@ describe("provider sync service", () => {
         ?.columns.flatMap((column) => column.tickets)
         .find((ticket) => ticket.orderId === imported.orderId);
 
+      expect(changed).toEqual(
+        expect.objectContaining({
+          status: "completed",
+          outcome: "applied",
+          exceptionKind: null,
+        }),
+      );
       expect(
         aggregate?.items.map((item) => ({
           externalItemId: item.externalItemId,
@@ -1188,8 +1181,8 @@ describe("provider sync service", () => {
       expect(
         context.repository
           .listSyncExceptionsForOrder(imported.orderId!)
-          .find((exception) => exception.id === changedException.id)?.status,
-      ).toBe("resolved");
+          .find((exception) => exception.kind === "changed_externally"),
+      ).toBeUndefined();
       expect(kitchen1Card).toEqual(
         expect.objectContaining({
           syncExceptionLabel: null,
@@ -1221,7 +1214,7 @@ describe("provider sync service", () => {
     }
   });
 
-  it("keeps removed provider modifiers visible as canceled after applying the change", async () => {
+  it("applies removed provider modifiers automatically and keeps them visible as canceled", async () => {
     const snapshot = createSnapshot("external-apply-removed-modifier", {
       items: [
         {
@@ -1283,26 +1276,12 @@ describe("provider sync service", () => {
         }),
       );
 
-      await service.handleWebhook({
+      const changed = await service.handleWebhook({
         provider: "anota_ai",
         deliveryKey: "delivery-apply-removed-modifier-2",
         eventType: "order.updated",
         externalOrderId: snapshot.externalOrderId,
         payload: { id: snapshot.externalOrderId },
-      });
-
-      const changedException = context.repository
-        .listSyncExceptionsForOrder(imported.orderId!)
-        .find((exception) => exception.kind === "changed_externally");
-
-      if (!changedException) {
-        throw new Error("Expected changed_externally exception before applying");
-      }
-
-      await service.applyChangedException({
-        appliedVia: "manager_apply",
-        exceptionId: changedException.id,
-        orderId: imported.orderId!,
       });
 
       const aggregate = context.repository.getOrderAggregate(imported.orderId!);
@@ -1316,6 +1295,13 @@ describe("provider sync service", () => {
         ?.columns.flatMap((column) => column.tickets)
         .find((ticket) => ticket.orderId === imported.orderId);
 
+      expect(changed).toEqual(
+        expect.objectContaining({
+          status: "completed",
+          outcome: "applied",
+          exceptionKind: null,
+        }),
+      );
       expect(
         aggregate?.items.find(
           (item) => item.externalItemId === "external-apply-removed-modifier-drink",
@@ -1356,6 +1342,11 @@ describe("provider sync service", () => {
           }),
         ]),
       );
+      expect(
+        context.repository
+          .listSyncExceptionsForOrder(imported.orderId!)
+          .find((exception) => exception.kind === "changed_externally"),
+      ).toBeUndefined();
     } finally {
       context.close();
     }

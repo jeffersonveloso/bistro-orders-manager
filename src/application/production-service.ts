@@ -897,7 +897,7 @@ function toOrderItemPresentation(
       name: item.name,
       quantity: item.quantity,
       notes: item.notes,
-      observation: item.notes,
+      observation: deriveDisplayedItemObservation(item),
       modifiers: [...(item.modifiers ?? [])],
       status: item.status,
       externalStatus: itemStatuses.get(item.id) ?? null,
@@ -914,6 +914,29 @@ function toOrderItemPresentation(
         numeric: true,
       });
     });
+}
+
+function deriveDisplayedItemObservation(
+  item: Pick<OrderAggregate["items"][number], "notes" | "modifiers">,
+) {
+  const notes = item.notes?.trim() || null;
+
+  if (!notes) {
+    return null;
+  }
+
+  if (!item.modifiers || item.modifiers.length === 0) {
+    return notes;
+  }
+
+  const sanitized = notes
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => !/^adicionais?\s*:/i.test(line))
+    .join("\n")
+    .trim();
+
+  return sanitized.length > 0 ? sanitized : null;
 }
 
 function compareQueuePriority(

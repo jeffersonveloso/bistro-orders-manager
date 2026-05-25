@@ -39,6 +39,7 @@ export type ProviderOrderLifecycle = (typeof providerOrderLifecycles)[number];
 
 export const webhookProcessOutcomes = [
   "imported",
+  "applied",
   "duplicate_ignored",
   "ignored",
   "exception_opened",

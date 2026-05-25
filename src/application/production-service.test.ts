@@ -339,6 +339,60 @@ describe("production demo scenarios", () => {
     }
   });
 
+  it("keeps legacy additional summaries out of the displayed item observation when modifiers are structured", () => {
+    const aggregate = createAggregate("order_modifier_observation");
+    aggregate.items[0] = {
+      ...aggregate.items[0]!,
+      notes: "Aquecer bem\nAdicionais: Queijo extra x1",
+      modifiers: [
+        {
+          name: "Queijo extra",
+          quantity: 1,
+          notes: null,
+          status: "active",
+        },
+      ],
+    };
+
+    const repository = createReadModelRepository({
+      aggregate,
+    });
+
+    const dashboard = getDashboardData(repository);
+    const detail = getOrderDetailData(
+      repository,
+      "order_modifier_observation",
+      "kitchen-1",
+    );
+    const dashboardItem =
+      dashboard.kitchens
+        .find((kitchen) => kitchen.id === "kitchen-1")
+        ?.columns.flatMap((column) => column.tickets)
+        .flatMap((ticket) => ticket.currentItems)
+        .find((item) => item.id === "order_modifier_observation__drink") ?? null;
+
+    expect(dashboardItem?.notes).toBe("Aquecer bem\nAdicionais: Queijo extra x1");
+    expect(dashboardItem?.observation).toBe("Aquecer bem");
+    expect(dashboardItem?.modifiers).toEqual([
+      expect.objectContaining({
+        name: "Queijo extra",
+        quantity: 1,
+        status: "active",
+      }),
+    ]);
+    expect(detail?.focusItems[0]?.notes).toBe(
+      "Aquecer bem\nAdicionais: Queijo extra x1",
+    );
+    expect(detail?.focusItems[0]?.observation).toBe("Aquecer bem");
+    expect(detail?.focusItems[0]?.modifiers).toEqual([
+      expect.objectContaining({
+        name: "Queijo extra",
+        quantity: 1,
+        status: "active",
+      }),
+    ]);
+  });
+
   it("includes every non-focused kitchen in order detail when the order spans more than two kitchens", () => {
     const aggregate = createAggregate("order_multi_kitchen");
     aggregate.items.push({
