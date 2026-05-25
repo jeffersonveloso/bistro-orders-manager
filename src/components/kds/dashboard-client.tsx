@@ -432,7 +432,7 @@ export function DashboardClient({
   >({});
   const [showSyncAlerts, setShowSyncAlerts] = useState(defaultShowSyncAlerts);
   const [showFilterPanel, setShowFilterPanel] = useState(true);
-  const [pageSize, setPageSize] = useState<4 | 6 | 8>(4);
+  const [pageSize, setPageSize] = useState<4 | 6 | 8>(8);
   const [pendingLocalCancel, setPendingLocalCancel] = useState<{
     focusKitchenId: KitchenAreaId;
     focusKitchenName: string;
