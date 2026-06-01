@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   createProviderOrderReference,
+  parseChangedOrderAutoApplyMode,
   parseProviderOrderLifecycle,
   parseSyncTrigger,
+  changedOrderAutoApplyModes,
   syncExceptionStatuses,
 } from "@/src/domain/provider-sync";
 
@@ -23,6 +25,9 @@ describe("provider sync domain contracts", () => {
       "confirmed_ready",
     );
     expect(parseProviderOrderLifecycle("canceled")).toBe("canceled");
+    expect(changedOrderAutoApplyModes).toEqual(["off", "safe_only", "all"]);
+    expect(parseChangedOrderAutoApplyMode("safe_only")).toBe("safe_only");
+    expect(parseChangedOrderAutoApplyMode("manual")).toBeUndefined();
   });
 
   it("rejects invalid or missing provider-scoped identifiers", () => {

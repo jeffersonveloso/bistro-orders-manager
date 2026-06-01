@@ -115,7 +115,7 @@ The system persists only internal production and sync state. Provider-specific b
 
 ## Phase 1 Live Integration
 
-Phase 1 imports only **confirmed provider orders that are ready for production**. Scheduled or pre-confirmation states stay out of scope, and imported production orders are **not rewritten automatically** when the provider changes later.
+Phase 1 imports only **confirmed provider orders that are ready for production**. Scheduled or pre-confirmation states stay out of scope. Post-import provider changes are governed by `BISTRO_CHANGED_ORDER_AUTO_APPLY_MODE`, so the business can keep manager/admin supervision or allow automatic application for mapped changes.
 
 Mode selection:
 
@@ -136,6 +136,10 @@ Runtime contract for live mode:
 - `BISTRO_ANOTA_AI_CATALOG_BASE_URL` is optional; the catalog admin adapter defaults to `https://api-menu.anota.ai/partnerauth`
 - `BISTRO_ANOTA_AI_CATALOG_LIST_PATH` is optional; the catalog admin adapter defaults to `v2/nm-category/rest/simple-item/export/v2`
 - `BISTRO_DATABASE_PATH` is optional and useful for isolated QA or pilot databases
+- `BISTRO_CHANGED_ORDER_AUTO_APPLY_MODE` controls post-import provider changes:
+  - `safe_only` is the default and preserves the existing behavior: removal-only item/modifier changes are applied automatically and audited, while production-expanding changes require manager/admin apply
+  - `off` disables automatic apply for changed orders, including removal-only changes
+  - `all` applies every mapped provider change automatically; the order detail still shows the sync trail and item-level change markers
 - provider catalog `externalID` / `external_id` must match a stored local mapping binding; `menu_item_id` remains the Bistro-owned identifier, `provider_external_id` stores the provider-facing routing key, and `provider_item_id` stores the provider internal catalog item id when known
 - during order import, the sync path prefers `externalID` and can fall back to a stored `provider_item_id` when the provider omits `externalID` on the order line but still exposes the catalog item id
 - if any live provider item has no usable local mapping, the order fails closed and opens a sync exception instead of falling back to item names

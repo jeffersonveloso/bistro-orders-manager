@@ -945,6 +945,195 @@ describe("provider sync service", () => {
     }
   });
 
+  it("applies production-affecting changes automatically when configured and records the alert trail", async () => {
+    const snapshot = createSnapshot("external-auto-apply-all");
+    const provider = createMutableSyncProvider([snapshot]);
+    const context = createProductionTestContext();
+    const service = createProviderSyncService({
+      changedOrderAutoApplyMode: "all",
+      provider,
+      repository: context.repository,
+    });
+
+    try {
+      const imported = await service.handleWebhook({
+        provider: "anota_ai",
+        deliveryKey: "delivery-auto-apply-all-1",
+        eventType: "order.confirmed",
+        externalOrderId: snapshot.externalOrderId,
+        payload: { id: snapshot.externalOrderId },
+      });
+
+      context.repository.updateItemStatus(
+        imported.orderId!,
+        `${imported.orderId}__external-auto-apply-all-drink`,
+        "ready",
+      );
+
+      provider.setSnapshot(
+        createSnapshot("external-auto-apply-all", {
+          providerUpdatedAt: "2026-05-11T12:06:00.000Z",
+          items: [
+            {
+              externalItemId: "external-auto-apply-all-drink",
+              catalogExternalId: "iced-coffee",
+              name: "Café gelado",
+              quantity: 3,
+              notes: "Sem açúcar",
+              modifiers: [],
+            },
+            {
+              externalItemId: "external-auto-apply-all-bakery",
+              catalogExternalId: "croissant",
+              name: "Croissant",
+              quantity: 1,
+              modifiers: [],
+            },
+          ],
+        }),
+      );
+
+      const changed = await service.handleWebhook({
+        provider: "anota_ai",
+        deliveryKey: "delivery-auto-apply-all-2",
+        eventType: "order.updated",
+        externalOrderId: snapshot.externalOrderId,
+        payload: { id: snapshot.externalOrderId },
+      });
+      const aggregate = context.repository.getOrderAggregate(imported.orderId!);
+      const changedException = context.repository
+        .listSyncExceptionsForOrder(imported.orderId!)
+        .find((exception) => exception.kind === "changed_externally");
+      const detail = getOrderDetailData(
+        context.repository,
+        imported.orderId!,
+        "kitchen-1",
+      );
+
+      expect(changed).toEqual(
+        expect.objectContaining({
+          status: "completed",
+          outcome: "applied",
+          exceptionKind: null,
+        }),
+      );
+      expect(
+        aggregate?.items.find(
+          (item) => item.externalItemId === "external-auto-apply-all-drink",
+        ),
+      ).toEqual(
+        expect.objectContaining({
+          quantity: 3,
+          status: "new",
+        }),
+      );
+      expect(changedException).toEqual(
+        expect.objectContaining({
+          status: "resolved",
+          resolvedVia: "sync_auto_apply",
+          details: expect.objectContaining({
+            autoApply: expect.objectContaining({
+              mode: "all",
+            }),
+            diffs: expect.arrayContaining([
+              expect.objectContaining({
+                type: "quantity_changed",
+              }),
+            ]),
+          }),
+        }),
+      );
+      expect(detail?.focusItems).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            externalStatus: expect.objectContaining({
+              label: "Quantidade alterada",
+            }),
+            quantity: 3,
+          }),
+        ]),
+      );
+      expect(detail?.syncTrail).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            actor: "Aplicação automática",
+            event: "resolved",
+          }),
+          expect.objectContaining({
+            event: "detected",
+            label: "Mudança externa",
+          }),
+        ]),
+      );
+    } finally {
+      context.close();
+    }
+  });
+
+  it("keeps every external change under supervision when auto-apply is disabled", async () => {
+    const snapshot = createSnapshot("external-auto-apply-off");
+    const provider = createMutableSyncProvider([snapshot]);
+    const context = createProductionTestContext();
+    const service = createProviderSyncService({
+      changedOrderAutoApplyMode: "off",
+      provider,
+      repository: context.repository,
+    });
+
+    try {
+      const imported = await service.handleWebhook({
+        provider: "anota_ai",
+        deliveryKey: "delivery-auto-apply-off-1",
+        eventType: "order.confirmed",
+        externalOrderId: snapshot.externalOrderId,
+        payload: { id: snapshot.externalOrderId },
+      });
+
+      provider.setSnapshot(
+        createSnapshot("external-auto-apply-off", {
+          providerUpdatedAt: "2026-05-11T12:08:00.000Z",
+          items: [
+            {
+              externalItemId: "external-auto-apply-off-bakery",
+              catalogExternalId: "croissant",
+              name: "Croissant",
+              quantity: 1,
+              modifiers: [],
+            },
+          ],
+        }),
+      );
+
+      const changed = await service.handleWebhook({
+        provider: "anota_ai",
+        deliveryKey: "delivery-auto-apply-off-2",
+        eventType: "order.updated",
+        externalOrderId: snapshot.externalOrderId,
+        payload: { id: snapshot.externalOrderId },
+      });
+      const aggregate = context.repository.getOrderAggregate(imported.orderId!);
+
+      expect(changed).toEqual(
+        expect.objectContaining({
+          status: "completed",
+          outcome: "exception_opened",
+          exceptionKind: "changed_externally",
+        }),
+      );
+      expect(
+        aggregate?.items.find(
+          (item) => item.externalItemId === "external-auto-apply-off-drink",
+        ),
+      ).toEqual(
+        expect.objectContaining({
+          providerRemovedAt: null,
+        }),
+      );
+    } finally {
+      context.close();
+    }
+  });
+
   it("applies changed_externally additions to the local order and reopens the affected kitchen", async () => {
     const snapshot = createSnapshot("external-apply-added-item");
     const provider = createMutableSyncProvider([snapshot]);
@@ -1182,7 +1371,12 @@ describe("provider sync service", () => {
         context.repository
           .listSyncExceptionsForOrder(imported.orderId!)
           .find((exception) => exception.kind === "changed_externally"),
-      ).toBeUndefined();
+      ).toEqual(
+        expect.objectContaining({
+          status: "resolved",
+          resolvedVia: "sync_auto_apply",
+        }),
+      );
       expect(kitchen1Card).toEqual(
         expect.objectContaining({
           syncExceptionLabel: null,
@@ -1346,7 +1540,12 @@ describe("provider sync service", () => {
         context.repository
           .listSyncExceptionsForOrder(imported.orderId!)
           .find((exception) => exception.kind === "changed_externally"),
-      ).toBeUndefined();
+      ).toEqual(
+        expect.objectContaining({
+          status: "resolved",
+          resolvedVia: "sync_auto_apply",
+        }),
+      );
     } finally {
       context.close();
     }

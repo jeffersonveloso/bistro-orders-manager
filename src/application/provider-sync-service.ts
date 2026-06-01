@@ -11,6 +11,7 @@ import type {
   OrderItemModifierRecord,
 } from "@/src/domain/production";
 import type {
+  ChangedOrderAutoApplyMode,
   ProviderName,
   ProviderOrderState,
   ProviderOrderSnapshot,
@@ -32,12 +33,14 @@ type ProviderSyncRepositoryBundle = ProductionRepository & ProviderSyncRepositor
 const DEFAULT_RECONCILIATION_REPLAY_LIMIT = 50;
 
 interface CreateProviderSyncServiceOptions {
+  changedOrderAutoApplyMode?: ChangedOrderAutoApplyMode;
   provider: OrderSyncProviderPort;
   repository: ProviderSyncRepositoryBundle;
   now?: () => string;
 }
 
 interface CandidateContext {
+  changedOrderAutoApplyMode: ChangedOrderAutoApplyMode;
   provider: ProviderName;
   sourceEventId: string | null;
   syncedAt: string;
@@ -131,6 +134,8 @@ export function createProviderSyncService(
   options: CreateProviderSyncServiceOptions,
 ): ProviderSyncService {
   const now = options.now ?? (() => new Date().toISOString());
+  const changedOrderAutoApplyMode =
+    options.changedOrderAutoApplyMode ?? "safe_only";
 
   return {
     async handleWebhook(input: WebhookInput): Promise<WebhookProcessResult> {
@@ -156,6 +161,7 @@ export function createProviderSyncService(
           providerName: normalizedInput.provider,
           receivedAt: normalizedInput.receivedAt,
           repository: options.repository,
+          changedOrderAutoApplyMode,
           sourceEvent: {
             externalOrderId: event.externalOrderId,
             id: event.id,
@@ -203,6 +209,7 @@ export function createProviderSyncService(
             providerName: normalizedInput.provider,
             receivedAt: normalizedInput.receivedAt,
             repository: options.repository,
+            changedOrderAutoApplyMode,
             sourceEvent: {
               externalOrderId: existingEvent.externalOrderId,
               id: existingEvent.id,
@@ -265,6 +272,7 @@ export function createProviderSyncService(
         if (replayExternalOrderId) {
           const result = await syncSingleExternalOrder({
             context: {
+              changedOrderAutoApplyMode,
               provider: input.provider,
               sourceEventId: null,
               syncedAt: now(),
@@ -279,6 +287,7 @@ export function createProviderSyncService(
           for (const snapshot of confirmedCandidates) {
             const result = syncCanonicalSnapshot({
               context: {
+                changedOrderAutoApplyMode,
                 provider: input.provider,
                 sourceEventId: null,
                 syncedAt: now(),
@@ -294,6 +303,7 @@ export function createProviderSyncService(
           for (const externalOrderId of importedExternalOrderIdsToReplay) {
             const result = await syncSingleExternalOrder({
               context: {
+                changedOrderAutoApplyMode,
                 provider: input.provider,
                 sourceEventId: null,
                 syncedAt: now(),
@@ -801,12 +811,20 @@ function doesDiffRequireItemReset(
   }
 }
 
-function shouldAutoApplyRelevantChange(change: RelevantChangeResult) {
-  return (
-    change.diffs.length > 0 &&
-    change.diffs.every((diff) =>
-      isAutoApplicableRelevantChangeDiff(diff, change.current),
-    )
+function shouldAutoApplyRelevantChange(
+  change: RelevantChangeResult,
+  mode: ChangedOrderAutoApplyMode,
+) {
+  if (change.diffs.length === 0 || mode === "off") {
+    return false;
+  }
+
+  if (mode === "all") {
+    return true;
+  }
+
+  return change.diffs.every((diff) =>
+    isAutoApplicableRelevantChangeDiff(diff, change.current),
   );
 }
 
@@ -910,6 +928,7 @@ function resolveAppliedItemStatus(
 }
 
 async function runWebhookSync({
+  changedOrderAutoApplyMode,
   externalOrderId,
   now,
   provider,
@@ -918,6 +937,7 @@ async function runWebhookSync({
   repository,
   sourceEvent,
 }: {
+  changedOrderAutoApplyMode: ChangedOrderAutoApplyMode;
   externalOrderId: string | null;
   now: () => string;
   provider: OrderSyncProviderPort;
@@ -940,6 +960,7 @@ async function runWebhookSync({
   try {
     const result = await syncSingleExternalOrder({
       context: {
+        changedOrderAutoApplyMode,
         provider: providerName,
         sourceEventId: sourceEvent.id,
         syncedAt: now(),
@@ -1339,6 +1360,11 @@ function applyImportedSnapshot({
     importedOrder: importedContext.aggregate,
     snapshot,
   });
+  const changedExceptionDetails = {
+    baseline: relevantChange.baseline,
+    current: relevantChange.current,
+    diffs: relevantChange.diffs,
+  };
 
   repository.upsertProviderOrder(state);
 
@@ -1370,30 +1396,89 @@ function applyImportedSnapshot({
     };
   }
 
-  if (shouldAutoApplyRelevantChange(relevantChange)) {
+  if (
+    shouldAutoApplyRelevantChange(
+      relevantChange,
+      context.changedOrderAutoApplyMode,
+    )
+  ) {
+    let nextSplitOrder: SplitOrderResult;
+
+    try {
+      nextSplitOrder = splitProviderOrder(
+        normalizeSnapshotOrThrow(provider, snapshot),
+        repository.listKitchenMappings(),
+      );
+    } catch (error) {
+      if (!(error instanceof MissingKitchenMappingError)) {
+        throw error;
+      }
+
+      const exception = openChangedExternallyException(repository, {
+        context,
+        details: {
+          ...changedExceptionDetails,
+          autoApply: {
+            attempted: true,
+            blockedBy: "missing_mapping",
+            mode: context.changedOrderAutoApplyMode,
+            menuItemName: error.menuItemName,
+            providerExternalId: error.providerExternalId,
+          },
+        },
+        importedOrderId: importedContext.importedOrderId,
+        snapshot,
+      });
+
+      return {
+        outcome: exception.action,
+        externalOrderId: snapshot.externalOrderId,
+        orderId: importedContext.importedOrderId,
+        exceptionId: exception.record.id,
+        exceptionKind: exception.record.kind,
+        importedCount: 0,
+        ignoredCount: 0,
+        exceptionCount: 1,
+        resolvedExceptionCount,
+        errorCount: 0,
+        technicalFailure: false,
+      };
+    }
+
+    openChangedExternallyException(repository, {
+      context,
+      details: {
+        ...changedExceptionDetails,
+        autoApply: {
+          appliedAt: context.syncedAt,
+          mode: context.changedOrderAutoApplyMode,
+        },
+      },
+      importedOrderId: importedContext.importedOrderId,
+      snapshot,
+    });
+
     repository.replaceImportedOrder(
       buildAppliedSplitOrderResult({
         aggregate: importedContext.aggregate,
         appliedAt: context.syncedAt,
-        changeDetails: {
-          diffs: relevantChange.diffs,
-        },
-        nextSplitOrder: splitProviderOrder(
-          normalizeSnapshotOrThrow(provider, snapshot),
-          repository.listKitchenMappings(),
-        ),
+        changeDetails: changedExceptionDetails,
+        nextSplitOrder,
       }),
     );
 
-    resolvedExceptionCount += resolveMatchingExceptionIfPresent(repository, {
+    repository.resolveException({
       externalOrderId: snapshot.externalOrderId,
       kind: "changed_externally",
       orderId: importedContext.importedOrderId,
       provider: snapshot.provider,
-      resolvedVia: "sync_apply_success",
-      resolutionNote:
-        "Provider removals and cancellations were applied automatically to the local production order.",
+      resolvedAt: context.syncedAt,
+      resolvedVia: "sync_auto_apply",
+      resolutionNote: describeAutoApplyResolution(
+        context.changedOrderAutoApplyMode,
+      ),
     });
+    resolvedExceptionCount += 1;
 
     return {
       outcome: "applied",
@@ -1410,20 +1495,11 @@ function applyImportedSnapshot({
     };
   }
 
-  const exception = openOrRefreshException(repository, {
-    provider: snapshot.provider,
-    kind: "changed_externally",
-    externalOrderId: snapshot.externalOrderId,
-    orderId: importedContext.importedOrderId,
-    sourceEventId: context.sourceEventId,
-    summary: `Pedido ${snapshot.reference} divergiu externamente após a importação`,
-    details: {
-      baseline: relevantChange.baseline,
-      current: relevantChange.current,
-      diffs: relevantChange.diffs,
-    },
-    detectedAt: context.syncedAt,
-    lastSeenAt: context.syncedAt,
+  const exception = openChangedExternallyException(repository, {
+    context,
+    details: changedExceptionDetails,
+    importedOrderId: importedContext.importedOrderId,
+    snapshot,
   });
 
   return {
@@ -1594,6 +1670,41 @@ function openOrRefreshException(
     action: existing ? ("exception_refreshed" as const) : ("exception_opened" as const),
     record,
   };
+}
+
+function openChangedExternallyException(
+  repository: ProviderSyncRepositoryBundle,
+  {
+    context,
+    details,
+    importedOrderId,
+    snapshot,
+  }: {
+    context: CandidateContext;
+    details: unknown;
+    importedOrderId: string;
+    snapshot: ProviderOrderSnapshot;
+  },
+) {
+  return openOrRefreshException(repository, {
+    provider: snapshot.provider,
+    kind: "changed_externally",
+    externalOrderId: snapshot.externalOrderId,
+    orderId: importedOrderId,
+    sourceEventId: context.sourceEventId,
+    summary: `Pedido ${snapshot.reference} divergiu externamente após a importação`,
+    details,
+    detectedAt: context.syncedAt,
+    lastSeenAt: context.syncedAt,
+  });
+}
+
+function describeAutoApplyResolution(mode: ChangedOrderAutoApplyMode) {
+  if (mode === "all") {
+    return "Provider change auto-apply mode applied the latest provider snapshot to the local production order.";
+  }
+
+  return "Provider removals or cancellation-only changes were applied automatically to the local production order.";
 }
 
 function resolveExceptionsByExternalOrder(

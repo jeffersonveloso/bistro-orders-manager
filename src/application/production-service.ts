@@ -454,6 +454,8 @@ function humanizeExceptionActor(value: string | null) {
       return "Administração";
     case "sync_apply_success":
       return "Replay aplicado";
+    case "sync_auto_apply":
+      return "Aplicação automática";
     case "snapshot_reconciled":
       return "Reconciliação";
     case "snapshot_confirmed_ready":
@@ -607,6 +609,24 @@ function buildSyncTrail(exceptions: SyncExceptionRecord[]) {
       return entries;
     })
     .sort((left, right) => right.occurredAt.localeCompare(left.occurredAt));
+}
+
+function selectItemStatusSyncException(
+  currentException: SyncExceptionRecord | undefined,
+  history: SyncExceptionRecord[],
+) {
+  if (
+    currentException?.kind === "changed_externally" ||
+    currentException?.kind === "canceled_externally"
+  ) {
+    return currentException;
+  }
+
+  return history.find(
+    (exception) =>
+      exception.kind === "changed_externally" &&
+      exception.status === "resolved",
+  );
 }
 
 function buildItemExternalStatuses(
@@ -1384,20 +1404,25 @@ export function getOrderDetailData(
   const syncException = syncRepository
     ? syncRepository.getUnresolvedSyncExceptionForOrder(orderId)
     : undefined;
+  const syncHistory = syncRepository
+    ? syncRepository.listSyncExceptionsForOrder(orderId)
+    : [];
+  const itemStatusException = selectItemStatusSyncException(
+    syncException,
+    syncHistory,
+  );
   const providerState = syncRepository
     ? syncRepository.getProviderOrder({
         provider: "anota_ai",
         externalOrderId: aggregate.order.externalId,
       })
     : undefined;
-  const syncTrail = syncRepository
-    ? buildSyncTrail(syncRepository.listSyncExceptionsForOrder(orderId))
-    : [];
+  const syncTrail = buildSyncTrail(syncHistory);
   const localCancellation = toLocalCancellationPresentation(
     aggregate.order,
     kitchens,
   );
-  const itemStatuses = buildItemExternalStatuses(syncException, aggregate);
+  const itemStatuses = buildItemExternalStatuses(itemStatusException, aggregate);
   const ticketStatusesByKitchenId = buildOperationalTicketStatuses(
     aggregate,
     itemStatuses,

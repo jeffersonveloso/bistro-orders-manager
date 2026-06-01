@@ -3,6 +3,10 @@ import type {
   OrderSyncProviderPort,
 } from "@/src/application/ports";
 import {
+  parseChangedOrderAutoApplyMode,
+  type ChangedOrderAutoApplyMode,
+} from "@/src/domain/provider-sync";
+import {
   createAnotaAiCatalogAdminProvider,
   createAnotaAiProvider,
 } from "@/src/infrastructure/anota-ai-provider";
@@ -19,6 +23,7 @@ export const orderSyncProviderEnv = {
   anotaAiCatalogBaseUrl: "BISTRO_ANOTA_AI_CATALOG_BASE_URL",
   anotaAiCatalogListPath: "BISTRO_ANOTA_AI_CATALOG_LIST_PATH",
   anotaAiToken: "BISTRO_ANOTA_AI_TOKEN",
+  changedOrderAutoApplyMode: "BISTRO_CHANGED_ORDER_AUTO_APPLY_MODE",
   mode: "BISTRO_ORDER_SYNC_PROVIDER_MODE",
 } as const;
 
@@ -123,6 +128,26 @@ export function parseOrderSyncProviderMode(
   const normalizedValue = value.trim().toLowerCase();
 
   return orderSyncProviderModes.find((mode) => mode === normalizedValue);
+}
+
+export function parseConfiguredChangedOrderAutoApplyMode(
+  value: string | null | undefined,
+): ChangedOrderAutoApplyMode | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+
+  return parseChangedOrderAutoApplyMode(value.trim().toLowerCase());
+}
+
+export function resolveChangedOrderAutoApplyMode(
+  env: NodeJS.ProcessEnv = process.env,
+): ChangedOrderAutoApplyMode {
+  return (
+    parseConfiguredChangedOrderAutoApplyMode(
+      env[orderSyncProviderEnv.changedOrderAutoApplyMode],
+    ) ?? "safe_only"
+  );
 }
 
 function requireNonBlankString(

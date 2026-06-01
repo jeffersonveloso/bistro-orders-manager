@@ -9,13 +9,13 @@ Phase 1 is intentionally narrow:
 - import only provider orders that are already in a production-valid confirmed state
 - prefer webhook intake for latency and scheduled reconciliation for recovery
 - keep the kitchen board stable after import
-- surface operationally relevant exceptions instead of rewriting production rows automatically
+- surface operationally relevant exceptions and use `BISTRO_CHANGED_ORDER_AUTO_APPLY_MODE` to decide which post-import provider changes may rewrite production rows automatically
 
 Phase 1 does **not** cover:
 
 - scheduled or pre-confirmation provider states
 - bidirectional sync back to the provider
-- automatic rewrites of imported kitchen orders after later provider changes
+- automatic rewrites for unmapped provider changes
 - name-based matching for menu routing
 
 ## Mode Selection And Environment Contract
@@ -30,6 +30,7 @@ Phase 1 does **not** cover:
 | `BISTRO_ANOTA_WEBHOOK_SECRET` | Webhook intake | Required for `POST /api/integrations/anota-ai/webhook`. Checked against `Authorization: Bearer <secret>` and also accepted in `x-bistro-anota-webhook-secret` for local/manual compatibility. | Local QA verified both the route and payload shape. Provider-side secret ownership and console wiring remain blocked without a live tenant. |
 | `BISTRO_INTERNAL_SYNC_SECRET` | Reconciliation | Required for `POST /api/internal/sync/anota-ai`. Checked against `x-bistro-internal-sync-secret`. | Local QA verified the route and replay bodies. Scheduler ownership and secret rotation remain pilot-only follow-up. |
 | `BISTRO_DATABASE_PATH` | Optional but operationally relevant | Overrides the default SQLite file path for isolated local, QA, or pilot runs. | Verified locally with isolated QA and E2E databases. Final deployment path and backup policy remain operational decisions. |
+| `BISTRO_CHANGED_ORDER_AUTO_APPLY_MODE` | Post-import provider changes | Optional. Defaults to `safe_only`; supported values are `off`, `safe_only`, and `all`. | `safe_only` preserves current removal-only auto-apply. `all` auto-applies mapped changes while keeping resolved sync trail and item markers visible in order detail. |
 
 If any live-mode prerequisite is missing, keep `BISTRO_ORDER_SYNC_PROVIDER_MODE=mock` and continue using the seeded local flow instead of partially enabling the provider integration.
 
@@ -99,7 +100,7 @@ Runtime behavior:
 2. persist the inbound event
 3. start a sync run
 4. fetch the canonical provider snapshot
-5. apply duplicate protection, import, or exception logic
+5. apply duplicate protection, import, configured auto-apply, or exception logic
 6. mark the event and sync run as processed or failed
 
 ### 2. Scheduled Reconciliation And Manual Replay

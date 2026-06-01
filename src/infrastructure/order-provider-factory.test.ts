@@ -7,6 +7,8 @@ import {
   createOrderSyncProvider,
   orderSyncProviderEnv,
   parseOrderSyncProviderMode,
+  parseConfiguredChangedOrderAutoApplyMode,
+  resolveChangedOrderAutoApplyMode,
 } from "@/src/infrastructure/order-provider-factory";
 
 function createJsonResponse(body: unknown, status = 200) {
@@ -28,6 +30,21 @@ describe("order sync provider factory", () => {
     expect(parseOrderSyncProviderMode(" anota_ai ")).toBe("anota_ai");
     expect(parseOrderSyncProviderMode("")).toBeUndefined();
     expect(parseOrderSyncProviderMode("unknown")).toBeUndefined();
+  });
+
+  it("parses changed-order auto-apply modes from environment values", () => {
+    expect(parseConfiguredChangedOrderAutoApplyMode(" ALL ")).toBe("all");
+    expect(parseConfiguredChangedOrderAutoApplyMode("safe_only")).toBe(
+      "safe_only",
+    );
+    expect(parseConfiguredChangedOrderAutoApplyMode("off")).toBe("off");
+    expect(parseConfiguredChangedOrderAutoApplyMode("manual")).toBeUndefined();
+    expect(resolveChangedOrderAutoApplyMode({})).toBe("safe_only");
+    expect(
+      resolveChangedOrderAutoApplyMode({
+        [orderSyncProviderEnv.changedOrderAutoApplyMode]: "off",
+      }),
+    ).toBe("off");
   });
 
   it("defaults to the mock provider for local fallback flows", async () => {

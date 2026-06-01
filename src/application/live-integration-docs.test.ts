@@ -57,6 +57,7 @@ describe("live integration documentation", () => {
       providerSyncSecretEnv.webhook,
       providerSyncSecretEnv.reconcile,
       "BISTRO_DATABASE_PATH",
+      orderSyncProviderEnv.changedOrderAutoApplyMode,
     ]) {
       expect(combinedDocs).toContain(envVar);
     }
@@ -72,7 +73,7 @@ describe("live integration documentation", () => {
     const combinedDocs = [docs.readme, docs.livePlaybook].join("\n");
 
     expect(combinedDocs).toContain("confirmed");
-    expect(combinedDocs.toLowerCase()).toContain("not rewritten automatically");
+    expect(combinedDocs).toContain("BISTRO_CHANGED_ORDER_AUTO_APPLY_MODE");
     expect(combinedDocs).toContain("externalID");
     expect(combinedDocs.toLowerCase()).toContain("fail-closed");
     expect(combinedDocs.toLowerCase()).toContain("missing_mapping");

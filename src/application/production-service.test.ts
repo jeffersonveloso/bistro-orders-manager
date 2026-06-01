@@ -879,6 +879,49 @@ describe("production demo scenarios", () => {
     );
   });
 
+  it("keeps resolved applied change details visible on the order detail item cards", () => {
+    const repository = createReadModelRepository({
+      history: [
+        createSyncException({
+          status: "resolved",
+          resolvedAt: "2026-05-11T12:08:00.000Z",
+          resolvedVia: "sync_auto_apply",
+          details: {
+            diffs: [
+              {
+                type: "quantity_changed",
+                externalItemId: "drink",
+                before: 1,
+                after: 3,
+              },
+            ],
+          },
+        }),
+      ],
+    });
+
+    const detail = getOrderDetailData(repository, "order_sync", "kitchen-1");
+
+    expect(detail?.syncException).toBeNull();
+    expect(detail?.focusItems).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          externalStatus: expect.objectContaining({
+            label: "Quantidade alterada",
+          }),
+        }),
+      ]),
+    );
+    expect(detail?.syncTrail).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          actor: "Aplicação automática",
+          event: "resolved",
+        }),
+      ]),
+    );
+  });
+
   it("summarizes long diff sets and renders detailed trail entries for all exception kinds", () => {
     const history = [
       createSyncException({

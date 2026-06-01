@@ -4,7 +4,10 @@ import { NextResponse } from "next/server";
 
 import type { ProviderSyncService } from "@/src/application/ports";
 import { createProviderSyncService } from "@/src/application/provider-sync-service";
-import { createConfiguredOrderSyncProvider } from "@/src/infrastructure/order-provider-factory";
+import {
+  createConfiguredOrderSyncProvider,
+  resolveChangedOrderAutoApplyMode,
+} from "@/src/infrastructure/order-provider-factory";
 import { createMockOrderSyncProvider } from "@/src/infrastructure/mock-order-provider";
 import { getProductionRepository } from "@/src/infrastructure/sqlite";
 
@@ -27,6 +30,7 @@ export function createRuntimeProviderSyncService(
   env: NodeJS.ProcessEnv = process.env,
 ): ProviderSyncService {
   return createProviderSyncService({
+    changedOrderAutoApplyMode: resolveChangedOrderAutoApplyMode(env),
     provider: createConfiguredOrderSyncProvider(env),
     repository: getProductionRepository(),
   });

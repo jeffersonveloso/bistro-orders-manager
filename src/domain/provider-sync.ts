@@ -47,6 +47,14 @@ export const webhookProcessOutcomes = [
 ] as const;
 export type WebhookProcessOutcome = (typeof webhookProcessOutcomes)[number];
 
+export const changedOrderAutoApplyModes = [
+  "off",
+  "safe_only",
+  "all",
+] as const;
+export type ChangedOrderAutoApplyMode =
+  (typeof changedOrderAutoApplyModes)[number];
+
 export interface ProviderOrderReference {
   provider: ProviderName;
   externalOrderId: string;
@@ -293,6 +301,12 @@ export function parseProviderOrderLifecycle(
   value: string | null | undefined,
 ): ProviderOrderLifecycle | undefined {
   return parseLiteralValue(providerOrderLifecycles, value);
+}
+
+export function parseChangedOrderAutoApplyMode(
+  value: string | null | undefined,
+): ChangedOrderAutoApplyMode | undefined {
+  return parseLiteralValue(changedOrderAutoApplyModes, value);
 }
 
 export function createProviderOrderReference(input: {
