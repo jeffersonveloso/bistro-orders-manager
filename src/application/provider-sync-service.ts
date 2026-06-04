@@ -10,6 +10,7 @@ import type {
   OrderAggregate,
   OrderItemModifierRecord,
 } from "@/src/domain/production";
+import { deriveTicketStatus } from "@/src/domain/production";
 import type {
   ChangedOrderAutoApplyMode,
   ProviderName,
@@ -467,6 +468,7 @@ function applyChangedException({
       appliedAt,
       changeDetails: exception.details,
       nextSplitOrder,
+      previousProviderStatus: providerState.providerStatus,
     }),
   );
   repository.upsertProviderOrder({
@@ -492,11 +494,13 @@ function buildAppliedSplitOrderResult({
   appliedAt,
   changeDetails,
   nextSplitOrder,
+  previousProviderStatus,
 }: {
   aggregate: OrderAggregate;
   appliedAt: string;
   changeDetails: unknown;
   nextSplitOrder: SplitOrderResult;
+  previousProviderStatus?: string | null;
 }) {
   const existingItemsByExternalId = new Map(
     aggregate.items.map((item) => [item.externalItemId, item] as const),
@@ -509,6 +513,14 @@ function buildAppliedSplitOrderResult({
     aggregate.tickets.map((ticket) => [ticket.kitchenId, ticket] as const),
   );
   const claimedExistingItemIds = new Set<string>();
+  const priorReadyKitchenIds = collectPriorReadyKitchenIds(
+    aggregate,
+    previousProviderStatus,
+  );
+  const reopeningItemIds = collectReopenedItemIdsFromChangeDetails(
+    changeDetails,
+    aggregate,
+  );
 
   for (const item of aggregate.items) {
     if (item.providerRemovedAt) {
@@ -553,7 +565,11 @@ function buildAppliedSplitOrderResult({
         existingItem?.providerAddedAt ??
         (addedExternalItemIds.has(item.externalItemId) ? appliedAt : null),
       providerRemovedAt: null,
-      status: resolveAppliedItemStatus(existingItem?.status ?? null),
+      status: resolveAppliedItemStatus(existingItem?.status ?? null, {
+        preserveReady: priorReadyKitchenIds.has(item.kitchenId),
+        reopenItem:
+          existingItem?.id != null && reopeningItemIds.has(existingItem.id),
+      }),
       updatedAt: appliedAt,
     };
   });
@@ -565,6 +581,10 @@ function buildAppliedSplitOrderResult({
     .map((removedItem) => ({
       ...removedItem,
       providerRemovedAt: appliedAt,
+      status: resolveAppliedItemStatus(removedItem.status, {
+        preserveReady: priorReadyKitchenIds.has(removedItem.kitchenId),
+        reopenItem: reopeningItemIds.has(removedItem.id),
+      }),
       updatedAt: appliedAt,
     }));
   const nextTickets = nextSplitOrder.tickets.map((ticket) => {
@@ -703,6 +723,72 @@ function buildReconciliationItemLookupKey(
     item.name.trim().toLowerCase(),
     normalizeNullableText(item.notes) ?? "",
   ].join("::");
+}
+
+function collectPriorReadyKitchenIds(
+  aggregate: OrderAggregate,
+  previousProviderStatus?: string | null,
+) {
+  const readyKitchenIds = new Set<string>();
+
+  for (const ticket of aggregate.tickets) {
+    const kitchenItems = aggregate.items.filter(
+      (item) => item.kitchenId === ticket.kitchenId,
+    );
+    const activeItems = kitchenItems.filter((item) => !item.providerRemovedAt);
+    const localStatus = deriveTicketStatus(
+      activeItems.length === 0 ? kitchenItems : activeItems,
+      {
+        hasStarted: Boolean(ticket.startedAt),
+      },
+    );
+    const effectiveStatus = projectProviderStatusToLocalTicketStatus(
+      localStatus,
+      previousProviderStatus,
+    );
+
+    if (effectiveStatus === "ready") {
+      readyKitchenIds.add(ticket.kitchenId);
+    }
+  }
+
+  return readyKitchenIds;
+}
+
+function collectReopenedItemIdsFromChangeDetails(
+  details: unknown,
+  aggregate: OrderAggregate,
+) {
+  if (!isRecord(details)) {
+    return new Set<string>();
+  }
+
+  const diffs = Array.isArray(details.diffs) ? details.diffs : [];
+  const itemIds = new Set<string>();
+
+  for (const rawDiff of diffs) {
+    if (!isRecord(rawDiff)) {
+      continue;
+    }
+
+    const type = normalizeOptionalString(
+      typeof rawDiff.type === "string" ? rawDiff.type : null,
+    );
+
+    if (type !== "modifiers_changed") {
+      continue;
+    }
+
+    if (isRemovalOnlyModifierDiff(rawDiff.before, rawDiff.after)) {
+      continue;
+    }
+
+    for (const item of resolveAggregateItemsForDiff(aggregate, rawDiff)) {
+      itemIds.add(item.id);
+    }
+  }
+
+  return itemIds;
 }
 
 function collectAddedExternalItemIdsFromChangeDetails(details: unknown) {
@@ -927,12 +1013,49 @@ function buildModifierKeyCountMap(modifiers: SnapshotComparisonModifier[]) {
 
 function resolveAppliedItemStatus(
   currentStatus: OrderAggregate["items"][number]["status"] | null,
+  options: {
+    preserveReady: boolean;
+    reopenItem: boolean;
+  },
 ) {
   if (!currentStatus) {
     return "new" as const;
   }
 
+  if (options.reopenItem) {
+    if (currentStatus === "in_preparation") {
+      return "in_preparation";
+    }
+
+    if (currentStatus === "ready" || options.preserveReady) {
+      return "in_preparation";
+    }
+  }
+
+  if (currentStatus === "new" && options.preserveReady) {
+    return "ready";
+  }
+
   return currentStatus;
+}
+
+function projectProviderStatusToLocalTicketStatus(
+  localStatus: ReturnType<typeof deriveTicketStatus>,
+  providerStatus: string | null | undefined,
+) {
+  if (localStatus !== "new") {
+    return localStatus;
+  }
+
+  if (providerStatus === "in_production") {
+    return "in_preparation" as const;
+  }
+
+  if (providerStatus === "ready" || providerStatus === "finalized") {
+    return "ready" as const;
+  }
+
+  return localStatus;
 }
 
 async function runWebhookSync({
@@ -1472,6 +1595,7 @@ function applyImportedSnapshot({
         appliedAt: context.syncedAt,
         changeDetails: changedExceptionDetails,
         nextSplitOrder,
+        previousProviderStatus: existingState?.providerStatus,
       }),
     );
 
