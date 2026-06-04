@@ -257,6 +257,7 @@ function migrate(db: SqliteDatabase) {
       order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
       kitchen_id TEXT NOT NULL REFERENCES kitchens(id),
       started_at TEXT,
+      provider_ready_at TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       UNIQUE(order_id, kitchen_id)
@@ -660,6 +661,7 @@ function rebuildKitchenSchema(
           order_id as orderId,
           kitchen_id as kitchenId,
           ${hasKitchenTicketColumn("started_at") ? "started_at" : "NULL"} as startedAt,
+          ${hasKitchenTicketColumn("provider_ready_at") ? "provider_ready_at" : "NULL"} as providerReadyAt,
           created_at as createdAt,
           updated_at as updatedAt
         FROM kitchen_tickets
@@ -670,6 +672,7 @@ function rebuildKitchenSchema(
     id: string;
     kitchenId: string;
     orderId: string;
+    providerReadyAt: string | null;
     startedAt: string | null;
     updatedAt: string;
   }>;
@@ -742,6 +745,7 @@ function rebuildKitchenSchema(
         order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
         kitchen_id TEXT NOT NULL REFERENCES kitchens_new(id),
         started_at TEXT,
+        provider_ready_at TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         UNIQUE(order_id, kitchen_id)
@@ -816,6 +820,7 @@ function rebuildKitchenSchema(
         order_id,
         kitchen_id,
         started_at,
+        provider_ready_at,
         created_at,
         updated_at
       )
@@ -824,6 +829,7 @@ function rebuildKitchenSchema(
         @orderId,
         @kitchenId,
         @startedAt,
+        @providerReadyAt,
         @createdAt,
         @updatedAt
       )
@@ -1176,11 +1182,21 @@ function ensureKitchenTicketMetadataColumns(db: SqliteDatabase) {
     .prepare("PRAGMA table_info(kitchen_tickets)")
     .all() as Array<{ name: string }>;
   const hasStartedAt = columns.some((column) => column.name === "started_at");
+  const hasProviderReadyAt = columns.some(
+    (column) => column.name === "provider_ready_at",
+  );
 
   if (!hasStartedAt) {
     db.exec(`
       ALTER TABLE kitchen_tickets
       ADD COLUMN started_at TEXT
+    `);
+  }
+
+  if (!hasProviderReadyAt) {
+    db.exec(`
+      ALTER TABLE kitchen_tickets
+      ADD COLUMN provider_ready_at TEXT
     `);
   }
 }
@@ -1504,6 +1520,7 @@ function loadAggregateRows(db: SqliteDatabase) {
           order_id as orderId,
           kitchen_id as kitchenId,
           started_at as startedAt,
+          provider_ready_at as providerReadyAt,
           created_at as createdAt,
           updated_at as updatedAt
         FROM kitchen_tickets
@@ -1972,6 +1989,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
       order_id,
       kitchen_id,
       started_at,
+      provider_ready_at,
       created_at,
       updated_at
     )
@@ -1980,6 +1998,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
       @orderId,
       @kitchenId,
       @startedAt,
+      @providerReadyAt,
       @createdAt,
       @updatedAt
     )
@@ -2086,6 +2105,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
       order_id,
       kitchen_id,
       started_at,
+      provider_ready_at,
       created_at,
       updated_at
     )
@@ -2094,6 +2114,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
       @orderId,
       @kitchenId,
       @startedAt,
+      @providerReadyAt,
       @createdAt,
       @updatedAt
     )
@@ -2101,6 +2122,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
       order_id = excluded.order_id,
       kitchen_id = excluded.kitchen_id,
       started_at = excluded.started_at,
+      provider_ready_at = excluded.provider_ready_at,
       created_at = excluded.created_at,
       updated_at = excluded.updated_at
   `);
@@ -2868,6 +2890,14 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
         .get(itemId) as { kitchenId: KitchenId } | undefined;
 
       if (kitchenId?.kitchenId) {
+        db.prepare(
+          `
+            UPDATE kitchen_tickets
+            SET provider_ready_at = NULL, updated_at = ?
+            WHERE order_id = ? AND kitchen_id = ?
+          `,
+        ).run(timestamp, orderId, kitchenId.kitchenId);
+
         if (status === "new") {
           const activeItems = db
             .prepare(
@@ -2883,7 +2913,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
             db.prepare(
               `
                 UPDATE kitchen_tickets
-                SET started_at = NULL, updated_at = ?
+                SET started_at = NULL, provider_ready_at = NULL, updated_at = ?
                 WHERE order_id = ? AND kitchen_id = ?
               `,
             ).run(timestamp, orderId, kitchenId.kitchenId);
@@ -2892,7 +2922,10 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
           db.prepare(
             `
               UPDATE kitchen_tickets
-              SET started_at = COALESCE(started_at, ?), updated_at = ?
+              SET
+                started_at = COALESCE(started_at, ?),
+                provider_ready_at = NULL,
+                updated_at = ?
               WHERE order_id = ? AND kitchen_id = ?
             `,
           ).run(timestamp, timestamp, orderId, kitchenId.kitchenId);
@@ -2908,7 +2941,10 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
       db.prepare(
         `
           UPDATE kitchen_tickets
-          SET started_at = COALESCE(started_at, ?), updated_at = ?
+          SET
+            started_at = COALESCE(started_at, ?),
+            provider_ready_at = NULL,
+            updated_at = ?
           WHERE order_id = ? AND kitchen_id = ?
         `,
       ).run(timestamp, timestamp, orderId, resolvedKitchenId);
@@ -2922,7 +2958,10 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
       db.prepare(
         `
           UPDATE kitchen_tickets
-          SET started_at = COALESCE(started_at, ?), updated_at = ?
+          SET
+            started_at = COALESCE(started_at, ?),
+            provider_ready_at = NULL,
+            updated_at = ?
           WHERE order_id = ? AND kitchen_id = ?
         `,
       ).run(timestamp, timestamp, orderId, resolvedKitchenId);

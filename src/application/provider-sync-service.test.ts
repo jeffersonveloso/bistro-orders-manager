@@ -1597,12 +1597,12 @@ describe("provider sync service", () => {
           expect.objectContaining({
             externalItemId: "external-projected-ready-removal-drink",
             providerRemovedAt: expect.any(String),
-            status: "ready",
+            status: "new",
           }),
           expect.objectContaining({
             externalItemId: "external-projected-ready-removal-bakery",
             providerRemovedAt: null,
-            status: "ready",
+            status: "new",
           }),
         ]),
       );
@@ -2054,6 +2054,192 @@ describe("provider sync service", () => {
     }
   });
 
+  it("keeps unaffected kitchens with local new items unchanged when another kitchen is reopened", async () => {
+    const snapshot = createSnapshot("external-projected-ready-cross-kitchen-added-item", {
+      providerStatus: "finalized",
+      providerUpdatedAt: "2026-06-04T12:00:00.000Z",
+      items: [
+        {
+          externalItemId:
+            "external-projected-ready-cross-kitchen-added-item-coffee",
+          catalogExternalId: "iced-coffee",
+          name: "Café gelado",
+          quantity: 1,
+          modifiers: [],
+        },
+        {
+          externalItemId:
+            "external-projected-ready-cross-kitchen-added-item-cappuccino",
+          catalogExternalId: "cappuccino",
+          name: "Cappuccino",
+          quantity: 1,
+          modifiers: [],
+        },
+        {
+          externalItemId:
+            "external-projected-ready-cross-kitchen-added-item-croissant",
+          catalogExternalId: "croissant",
+          name: "Croissant",
+          quantity: 1,
+          modifiers: [],
+        },
+      ],
+    });
+    const provider = createMutableSyncProvider([snapshot]);
+    const context = createProductionTestContext();
+    const service = createProviderSyncService({
+      changedOrderAutoApplyMode: "all",
+      provider,
+      repository: context.repository,
+    });
+
+    try {
+      const imported = await service.handleWebhook({
+        provider: "anota_ai",
+        deliveryKey: "delivery-projected-ready-cross-kitchen-added-item-1",
+        eventType: "order.confirmed",
+        externalOrderId: snapshot.externalOrderId,
+        payload: { id: snapshot.externalOrderId },
+      });
+
+      provider.setSnapshot(
+        createSnapshot("external-projected-ready-cross-kitchen-added-item", {
+          providerStatus: "finalized",
+          providerUpdatedAt: "2026-06-04T12:08:00.000Z",
+          items: [
+            {
+              externalItemId:
+                "external-projected-ready-cross-kitchen-added-item-coffee",
+              catalogExternalId: "iced-coffee",
+              name: "Café gelado",
+              quantity: 1,
+              modifiers: [],
+            },
+            {
+              externalItemId:
+                "external-projected-ready-cross-kitchen-added-item-cappuccino",
+              catalogExternalId: "cappuccino",
+              name: "Cappuccino",
+              quantity: 1,
+              modifiers: [],
+            },
+            {
+              externalItemId:
+                "external-projected-ready-cross-kitchen-added-item-croissant",
+              catalogExternalId: "croissant",
+              name: "Croissant",
+              quantity: 1,
+              modifiers: [],
+            },
+            {
+              externalItemId:
+                "external-projected-ready-cross-kitchen-added-item-brownie",
+              catalogExternalId: "brownie",
+              name: "Brownie",
+              quantity: 1,
+              modifiers: [],
+            },
+          ],
+        }),
+      );
+
+      const changed = await service.handleWebhook({
+        provider: "anota_ai",
+        deliveryKey: "delivery-projected-ready-cross-kitchen-added-item-2",
+        eventType: "order.updated",
+        externalOrderId: snapshot.externalOrderId,
+        payload: { id: snapshot.externalOrderId },
+      });
+
+      const dashboard = getDashboardData(context.repository);
+      const aggregate = context.repository.getOrderAggregate(imported.orderId!);
+      const kitchen1Ticket = dashboard.kitchens
+        .find((kitchen) => kitchen.id === testKitchenIds.kitchen1)
+        ?.columns.flatMap((column) => column.tickets)
+        .find((ticket) => ticket.orderId === imported.orderId);
+      const kitchen2Ticket = dashboard.kitchens
+        .find((kitchen) => kitchen.id === testKitchenIds.kitchen2)
+        ?.columns.flatMap((column) => column.tickets)
+        .find((ticket) => ticket.orderId === imported.orderId);
+
+      expect(changed).toEqual(
+        expect.objectContaining({
+          status: "completed",
+          outcome: "applied",
+          exceptionKind: null,
+        }),
+      );
+      expect(
+        aggregate?.items.map((item) => ({
+          kitchenId: item.kitchenId,
+          name: item.name,
+          status: item.status,
+        })),
+      ).toEqual(
+        expect.arrayContaining([
+          {
+            kitchenId: testKitchenIds.kitchen1,
+            name: "Café gelado",
+            status: "new",
+          },
+          {
+            kitchenId: testKitchenIds.kitchen1,
+            name: "Cappuccino",
+            status: "new",
+          },
+          {
+            kitchenId: testKitchenIds.kitchen2,
+            name: "Croissant",
+            status: "new",
+          },
+          {
+            kitchenId: testKitchenIds.kitchen2,
+            name: "Brownie",
+            status: "new",
+          },
+        ]),
+      );
+      expect(kitchen1Ticket).toEqual(
+        expect.objectContaining({
+          orderId: imported.orderId,
+          ticketStatus: "ready",
+          currentItems: expect.arrayContaining([
+            expect.objectContaining({
+              name: "Café gelado",
+              status: "new",
+            }),
+            expect.objectContaining({
+              name: "Cappuccino",
+              status: "new",
+            }),
+          ]),
+        }),
+      );
+      expect(kitchen2Ticket).toEqual(
+        expect.objectContaining({
+          orderId: imported.orderId,
+          ticketStatus: "in_preparation",
+          currentItems: expect.arrayContaining([
+            expect.objectContaining({
+              name: "Croissant",
+              status: "new",
+            }),
+            expect.objectContaining({
+              name: "Brownie",
+              status: "new",
+              externalStatus: expect.objectContaining({
+                kind: "changed",
+                label: "Adicionado depois",
+              }),
+            }),
+          ]),
+        }),
+      );
+    } finally {
+      context.close();
+    }
+  });
+
   it("keeps previously canceled items visible when a new item later reopens the ticket", async () => {
     const snapshot = createSnapshot("external-projected-ready-removed-then-added", {
       providerStatus: "finalized",
@@ -2167,7 +2353,7 @@ describe("provider sync service", () => {
                 kind: "canceled",
                 label: "Cancelado",
               }),
-              status: "ready",
+              status: "new",
             }),
             expect.objectContaining({
               name: "Suco de laranja",
@@ -2183,13 +2369,13 @@ describe("provider sync service", () => {
       expect(["new", "in_preparation"]).toContain(kitchen1Ticket?.ticketStatus);
       expect(detail?.focusItems).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({
-            name: "Café gelado",
-            externalStatus: expect.objectContaining({
-              kind: "canceled",
-              label: "Cancelado",
-            }),
-            status: "ready",
+            expect.objectContaining({
+              name: "Café gelado",
+              externalStatus: expect.objectContaining({
+                kind: "canceled",
+                label: "Cancelado",
+              }),
+            status: "new",
           }),
           expect.objectContaining({
             name: "Suco de laranja",

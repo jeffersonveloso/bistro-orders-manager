@@ -837,7 +837,9 @@ function isCanceledExternalStatus(
 
 function deriveOperationalTicketStatus(
   order: Pick<OrderAggregate["order"], "localCanceledAt">,
-  ticket: Pick<OrderAggregate["tickets"][number], "startedAt"> | undefined,
+  ticket:
+    | Pick<OrderAggregate["tickets"][number], "startedAt" | "providerReadyAt">
+    | undefined,
   items: OrderAggregate["items"],
   itemStatuses: Map<string, ExternalItemStatusPresentation>,
   exception?: SyncExceptionRecord,
@@ -868,9 +870,14 @@ function deriveOperationalTicketStatus(
 function projectProviderStatusToTicketStatus(
   localStatus: TicketStatus,
   providerStatus: string | null | undefined,
+  providerReadyAt?: string | null,
 ) {
   if (localStatus === "canceled" || localStatus !== "new") {
     return localStatus;
+  }
+
+  if (providerReadyAt) {
+    return "ready" as const;
   }
 
   if (providerStatus === "in_production") {
@@ -902,6 +909,7 @@ function buildOperationalTicketStatuses(
           exception,
         ),
         providerStatus,
+        ticket.providerReadyAt,
       ),
     ]),
   );
@@ -1075,6 +1083,7 @@ function buildSalonSummary(
               syncException,
             ),
             providerState?.providerStatus,
+            ticket.providerReadyAt,
           );
 
         return {
@@ -1097,6 +1106,7 @@ function buildSalonSummary(
                 syncException,
               ),
               providerState?.providerStatus,
+              ticket.providerReadyAt,
             ),
         })),
       );
@@ -1252,6 +1262,7 @@ export function getDashboardData(repository: ProductionRepository): DashboardDat
                   syncException,
                 ),
                 providerState?.providerStatus,
+                ticket.providerReadyAt,
               );
             const orderStatus = deriveOrderStatus(
               aggregate.tickets.map((candidate) => ({
@@ -1269,6 +1280,7 @@ export function getDashboardData(repository: ProductionRepository): DashboardDat
                         syncException,
                       ),
                       providerState?.providerStatus,
+                      candidate.providerReadyAt,
                     ),
               })),
             );
@@ -1300,6 +1312,7 @@ export function getDashboardData(repository: ProductionRepository): DashboardDat
                           syncException,
                         ),
                         providerState?.providerStatus,
+                        otherTicket.providerReadyAt,
                       )
                   ]
                 : null,
@@ -1443,6 +1456,7 @@ export function getOrderDetailData(
         syncException,
       ),
       providerState?.providerStatus,
+      ticket?.providerReadyAt,
     );
   const focusStatus =
     resolveTicketStatus(
@@ -1479,6 +1493,7 @@ export function getOrderDetailData(
             syncException,
           ),
           providerState?.providerStatus,
+          ticket.providerReadyAt,
         ),
     })),
   );

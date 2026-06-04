@@ -115,6 +115,7 @@ export function splitProviderOrder(
     orderId,
     kitchenId,
     startedAt: null,
+    providerReadyAt: null,
     createdAt: timestamp,
     updatedAt: timestamp,
   }));

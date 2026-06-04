@@ -574,9 +574,6 @@ function buildAppliedSplitOrderResult({
         (addedExternalItemIds.has(item.externalItemId) ? appliedAt : null),
       providerRemovedAt: null,
       status: resolveAppliedItemStatus(existingItem?.status ?? null, {
-        preserveReady:
-          priorReadyKitchenIds.has(item.kitchenId) &&
-          !reopenedKitchenIds.has(item.kitchenId),
         reopenItem:
           existingItem?.id != null && reopeningItemIds.has(existingItem.id),
       }),
@@ -596,19 +593,22 @@ function buildAppliedSplitOrderResult({
       ...removedItem,
       providerRemovedAt: removedItem.providerRemovedAt ?? appliedAt,
       status: resolveAppliedItemStatus(removedItem.status, {
-        preserveReady:
-          priorReadyKitchenIds.has(removedItem.kitchenId) &&
-          !reopenedKitchenIds.has(removedItem.kitchenId),
         reopenItem: reopeningItemIds.has(removedItem.id),
       }),
       updatedAt: appliedAt,
     }));
   const nextTickets = nextSplitOrder.tickets.map((ticket) => {
     const existingTicket = existingTicketsByKitchenId.get(ticket.kitchenId);
+    const preserveProjectedReady =
+      priorReadyKitchenIds.has(ticket.kitchenId) &&
+      !reopenedKitchenIds.has(ticket.kitchenId);
 
     return {
       ...ticket,
       createdAt: existingTicket?.createdAt ?? appliedAt,
+      providerReadyAt: preserveProjectedReady
+        ? existingTicket?.providerReadyAt ?? appliedAt
+        : null,
       startedAt:
         existingTicket?.startedAt ??
         (reopenedKitchenIds.has(ticket.kitchenId) ? appliedAt : null),
@@ -626,6 +626,11 @@ function buildAppliedSplitOrderResult({
     )
     .map((ticket) => ({
       ...ticket,
+      providerReadyAt:
+        priorReadyKitchenIds.has(ticket.kitchenId) &&
+        !reopenedKitchenIds.has(ticket.kitchenId)
+          ? ticket.providerReadyAt ?? appliedAt
+          : null,
       updatedAt: appliedAt,
     }));
 
@@ -763,6 +768,7 @@ function collectPriorReadyKitchenIds(
     const effectiveStatus = projectProviderStatusToLocalTicketStatus(
       localStatus,
       previousProviderStatus,
+      ticket.providerReadyAt,
     );
 
     if (effectiveStatus === "ready") {
@@ -1092,7 +1098,6 @@ function buildModifierKeyCountMap(modifiers: SnapshotComparisonModifier[]) {
 function resolveAppliedItemStatus(
   currentStatus: OrderAggregate["items"][number]["status"] | null,
   options: {
-    preserveReady: boolean;
     reopenItem: boolean;
   },
 ) {
@@ -1105,13 +1110,9 @@ function resolveAppliedItemStatus(
       return "in_preparation";
     }
 
-    if (currentStatus === "ready" || options.preserveReady) {
+    if (currentStatus === "ready") {
       return "in_preparation";
     }
-  }
-
-  if (currentStatus === "new" && options.preserveReady) {
-    return "ready";
   }
 
   return currentStatus;
@@ -1120,9 +1121,14 @@ function resolveAppliedItemStatus(
 function projectProviderStatusToLocalTicketStatus(
   localStatus: ReturnType<typeof deriveTicketStatus>,
   providerStatus: string | null | undefined,
+  providerReadyAt?: string | null,
 ) {
   if (localStatus !== "new") {
     return localStatus;
+  }
+
+  if (providerReadyAt) {
+    return "ready" as const;
   }
 
   if (providerStatus === "in_production") {

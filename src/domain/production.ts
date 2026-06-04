@@ -127,6 +127,7 @@ export interface KitchenTicketRecord {
   orderId: string;
   kitchenId: KitchenId;
   startedAt?: string | null;
+  providerReadyAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
