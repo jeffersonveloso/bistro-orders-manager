@@ -222,6 +222,34 @@ describe("anota ai provider", () => {
     expect(snapshot.waiterName).toBe("Wesley");
   });
 
+  it("marks an order as ready through the Anota order API", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe(
+        "https://api-parceiros.anota.ai/partnerauth/order/ready/order-123",
+      );
+      expect(init?.method).toBe("POST");
+      expect(init?.headers).toMatchObject({
+        Accept: "application/json",
+        Authorization: "token-123",
+        "Content-Type": "application/json",
+      });
+
+      return createJsonResponse({
+        success: true,
+        message: "Pedido pronto enviado com sucesso.",
+      });
+    });
+    const provider = createAnotaAiProvider({
+      fetch: fetchMock as typeof fetch,
+      token: "token-123",
+    });
+
+    await expect(provider.markOrderReady?.("order-123")).resolves.toEqual({
+      status: "published",
+      providerMessage: "Pedido pronto enviado com sucesso.",
+    });
+  });
+
   it("normalizes confirmed order listings into canonical snapshots consumable downstream", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);

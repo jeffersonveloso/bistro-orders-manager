@@ -44,6 +44,11 @@ export interface ProviderSyncService {
   applyChangedException(input: ApplyChangedExceptionInput): Promise<void>;
 }
 
+export interface MarkOrderReadyResult {
+  status: "published" | "skipped";
+  providerMessage?: string | null;
+}
+
 export interface OrderSyncProviderPort {
   providerName(): ProviderOrderReference["provider"];
   fetchOrderById(
@@ -55,6 +60,9 @@ export interface OrderSyncProviderPort {
   toProductionInput(
     snapshot: ProviderOrderSnapshot,
   ): RawProviderOrderInput | null;
+  markOrderReady?(
+    externalOrderId: string,
+  ): Promise<MarkOrderReadyResult>;
 }
 
 export interface CatalogExternalIdSupport {

@@ -7,16 +7,26 @@ import {
   jsonNoStore,
   readJsonObject,
 } from "@/app/api/_lib/provider-sync-route";
+import { syncProviderOrderReadyIfEligible } from "@/src/application/provider-order-ready-sync-service";
 import { AreaAuthorizationError } from "@/src/application/area-access-service";
-import type { ProductionRepository } from "@/src/application/ports";
-import { setOrderItemStatus } from "@/src/application/production-service";
+import type {
+  OrderSyncProviderPort,
+  ProductionRepository,
+} from "@/src/application/ports";
+import {
+  getOrderDetailData,
+  setOrderItemStatus,
+} from "@/src/application/production-service";
 import { itemStatuses } from "@/src/domain/production";
+import { createConfiguredOrderSyncProvider } from "@/src/infrastructure/order-provider-factory";
 import { getProductionRepository } from "@/src/infrastructure/sqlite";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 interface OrderItemRouteDependencies extends AreaAccessRouteDependencies {
+  env?: NodeJS.ProcessEnv;
+  provider?: OrderSyncProviderPort;
   repository?: ProductionRepository;
 }
 
@@ -72,6 +82,47 @@ export function handlePatchOrderItem(
   }
 }
 
+async function handlePatchOrderItemRouteWithProviderSync(
+  repository: ProductionRepository,
+  dependencies: OrderItemRouteDependencies,
+  input: {
+    itemId: string;
+    orderId: string;
+    status?: string;
+  },
+) {
+  const previousOrderStatusKey =
+    input.status === "ready"
+      ? getOrderDetailData(repository, input.orderId)?.orderStatusKey
+      : undefined;
+  const response = handlePatchOrderItem(repository, input);
+
+  if (response.status !== 200 || input.status !== "ready") {
+    return response;
+  }
+
+  const providerReadySync = await syncProviderOrderReadyIfEligible(
+    repository,
+    dependencies.provider ??
+      createConfiguredOrderSyncProvider(dependencies.env ?? process.env),
+    {
+      orderId: input.orderId,
+      previousOrderStatusKey,
+    },
+  );
+
+  if (providerReadySync.status === "failed") {
+    console.error(
+      `[provider-ready-sync] failed to mark order ${input.orderId} as ready in provider: ${providerReadySync.providerMessage ?? providerReadySync.reason}`,
+    );
+  }
+
+  return jsonNoStore({
+    ok: true,
+    providerReadySync,
+  });
+}
+
 export async function handlePatchOrderItemRoute(
   request: Request,
   {
@@ -115,7 +166,7 @@ export async function handlePatchOrderItemRoute(
         return bodyResult.response;
       }
 
-      return handlePatchOrderItem(repository, {
+      return handlePatchOrderItemRouteWithProviderSync(repository, dependencies, {
         itemId,
         orderId,
         status:

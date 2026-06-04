@@ -201,6 +201,34 @@ export function createAnotaAiProvider(
     toProductionInput(snapshot) {
       return normalizeProviderSnapshotToProductionInput(snapshot);
     },
+    async markOrderReady(externalOrderId) {
+      const response = await fetchImpl(
+        buildAnotaOrderReadyUrl(baseUrl, externalOrderId),
+        {
+          method: "POST",
+          headers: buildAnotaHeaders(token),
+        },
+      );
+      const payload = await parseAnotaResponseBody(
+        response,
+        `mark order "${externalOrderId}" as ready`,
+      );
+
+      if (isPlainObject(payload) && "success" in payload && payload.success !== true) {
+        throw new AnotaAiProviderError(
+          "mark_order_ready_failed",
+          `Anota AI ready order call failed for order "${externalOrderId}"${
+            typeof payload.message === "string" ? `: ${payload.message}` : ""
+          }`,
+        );
+      }
+
+      return {
+        status: "published",
+        providerMessage:
+          extractProviderMessage(payload) ?? "Pedido marcado como pronto na Anota AI.",
+      };
+    },
   };
 }
 
@@ -1055,6 +1083,13 @@ function buildAnotaItemExternalIdUrl(baseUrl: string, providerItemId: string) {
   return buildAnotaUrl(
     baseUrl,
     `v2/item/external-id/${encodeURIComponent(providerItemId)}`,
+  );
+}
+
+function buildAnotaOrderReadyUrl(baseUrl: string, externalOrderId: string) {
+  return buildAnotaUrl(
+    baseUrl,
+    `order/ready/${encodeURIComponent(externalOrderId)}`,
   );
 }
 

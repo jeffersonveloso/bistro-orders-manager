@@ -10,6 +10,8 @@ import {
   handlePatchKitchenTicketRoute,
 } from "@/app/api/orders/[orderId]/tickets/[kitchenId]/route";
 import type { AreaSession } from "@/src/domain/area-access";
+import type { OrderSyncProviderPort } from "@/src/application/ports";
+import type { ProviderOrderSnapshot } from "@/src/domain/provider-sync";
 import type { AreaAccessRuntimeConfig } from "@/src/infrastructure/area-session";
 import { signAreaSession } from "@/src/infrastructure/area-session";
 import { defaultLegacyOperationalKitchenIds } from "@/src/infrastructure/kitchen-seeds";
@@ -178,6 +180,75 @@ function readLocalCancelOrderRow(
         localCancellationReason: string | null;
       }
     | undefined;
+}
+
+function trackImportedProviderOrder(
+  context: ReturnType<typeof createProductionTestContext>,
+  {
+    externalOrderId,
+    importedOrderId,
+    providerStatus = "in_production",
+  }: {
+    externalOrderId: string;
+    importedOrderId: string;
+    providerStatus?: string;
+  },
+) {
+  const snapshot: ProviderOrderSnapshot = {
+    provider: "anota_ai",
+    externalOrderId,
+    reference: `Pedido ${externalOrderId}`,
+    customerName: "Mesa 1",
+    channel: "anotaai",
+    providerStatus,
+    lifecycle: "confirmed_ready",
+    providerUpdatedAt: "2026-05-13T12:00:00.000Z",
+    items: [],
+    rawPayload: {
+      id: externalOrderId,
+    },
+  };
+
+  context.repository.upsertProviderOrder({
+    provider: "anota_ai",
+    externalOrderId,
+    providerStatus,
+    lifecycle: "confirmed_ready",
+    snapshotHash: `snapshot:${externalOrderId}:${providerStatus}`,
+    snapshot,
+    lastSeenAt: "2026-05-13T12:00:00.000Z",
+    lastAppliedAt: "2026-05-13T12:00:00.000Z",
+    importedOrderId,
+  });
+}
+
+function createReadySyncProviderSpy(
+  implementation: OrderSyncProviderPort["markOrderReady"] = vi.fn(async () => ({
+    status: "published" as const,
+    providerMessage: "Pedido pronto na Anota AI.",
+  })),
+) {
+  const markOrderReady = vi.fn(implementation);
+  const provider: OrderSyncProviderPort = {
+    providerName() {
+      return "anota_ai";
+    },
+    async fetchOrderById() {
+      return null;
+    },
+    async listConfirmedOrders() {
+      return [];
+    },
+    toProductionInput() {
+      return null;
+    },
+    markOrderReady,
+  };
+
+  return {
+    markOrderReady,
+    provider,
+  };
 }
 
 describe("order mutation API handlers", () => {
@@ -499,6 +570,216 @@ describe("order mutation API handlers", () => {
       expect(response.status).toBe(404);
       expect(await response.json()).toBe("Kitchen ticket not found");
       expect(startSpy).not.toHaveBeenCalled();
+    } finally {
+      context.close();
+    }
+  });
+
+  it("marks the tracked provider order as ready when the last pending item becomes ready", async () => {
+    const context = createProductionTestContext({
+      importProviderOrders: true,
+    });
+    const { markOrderReady, provider } = createReadySyncProviderSpy();
+    const config = createRuntimeConfig();
+    const orderId = "order_anota-101";
+    const itemId = "order_anota-101__101-1";
+
+    trackImportedProviderOrder(context, {
+      externalOrderId: "anota-101",
+      importedOrderId: orderId,
+    });
+    context.repository.updateItemStatus(orderId, "order_anota-101__101-2", "ready");
+    context.repository.updateItemStatus(orderId, "order_anota-101__101-3", "ready");
+
+    try {
+      const response = await handlePatchOrderItemRoute(
+        createPatchRequest(
+          `/api/orders/${orderId}/items/${itemId}`,
+          {
+            status: "ready",
+          },
+          createCookieHeader(config, "kitchen-1"),
+        ),
+        {
+          itemId,
+          orderId,
+        },
+        {
+          config,
+          now: new Date("2026-05-13T12:00:00.000Z"),
+          provider,
+          repository: context.repository,
+        },
+      );
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        ok: true,
+        providerReadySync: {
+          status: "published",
+          reason: "provider_marked_ready",
+          providerMessage: "Pedido pronto na Anota AI.",
+        },
+      });
+      expect(markOrderReady).toHaveBeenCalledWith("anota-101");
+      expect(markOrderReady).toHaveBeenCalledTimes(1);
+    } finally {
+      context.close();
+    }
+  });
+
+  it("does not mark the tracked provider order as ready while the order still has pending work", async () => {
+    const context = createProductionTestContext({
+      importProviderOrders: true,
+    });
+    const { markOrderReady, provider } = createReadySyncProviderSpy();
+    const config = createRuntimeConfig();
+    const orderId = "order_anota-101";
+    const itemId = "order_anota-101__101-1";
+
+    trackImportedProviderOrder(context, {
+      externalOrderId: "anota-101",
+      importedOrderId: orderId,
+    });
+
+    try {
+      const response = await handlePatchOrderItemRoute(
+        createPatchRequest(
+          `/api/orders/${orderId}/items/${itemId}`,
+          {
+            status: "ready",
+          },
+          createCookieHeader(config, "kitchen-1"),
+        ),
+        {
+          itemId,
+          orderId,
+        },
+        {
+          config,
+          now: new Date("2026-05-13T12:00:00.000Z"),
+          provider,
+          repository: context.repository,
+        },
+      );
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        ok: true,
+        providerReadySync: {
+          status: "skipped",
+          reason: "order_not_ready",
+        },
+      });
+      expect(markOrderReady).not.toHaveBeenCalled();
+    } finally {
+      context.close();
+    }
+  });
+
+  it("marks the tracked provider order as ready when completing the final kitchen ticket", async () => {
+    const context = createProductionTestContext({
+      importProviderOrders: true,
+    });
+    const { markOrderReady, provider } = createReadySyncProviderSpy();
+    const config = createRuntimeConfig();
+    const orderId = "order_anota-105";
+
+    trackImportedProviderOrder(context, {
+      externalOrderId: "anota-105",
+      importedOrderId: orderId,
+    });
+
+    try {
+      const response = await handlePatchKitchenTicketRoute(
+        createPatchRequest(
+          `/api/orders/${orderId}/tickets/kitchen-1`,
+          {
+            action: "complete",
+          },
+          createCookieHeader(config, "kitchen-1"),
+        ),
+        {
+          kitchenId: "kitchen-1",
+          orderId,
+        },
+        {
+          config,
+          now: new Date("2026-05-13T12:00:00.000Z"),
+          provider,
+          repository: context.repository,
+        },
+      );
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        ok: true,
+        providerReadySync: {
+          status: "published",
+          reason: "provider_marked_ready",
+          providerMessage: "Pedido pronto na Anota AI.",
+        },
+      });
+      expect(markOrderReady).toHaveBeenCalledWith("anota-105");
+      expect(markOrderReady).toHaveBeenCalledTimes(1);
+    } finally {
+      context.close();
+    }
+  });
+
+  it("keeps the local completion applied even if the provider ready call fails", async () => {
+    const context = createProductionTestContext({
+      importProviderOrders: true,
+    });
+    const { markOrderReady, provider } = createReadySyncProviderSpy(
+      vi.fn(async () => {
+        throw new Error("upstream unavailable");
+      }),
+    );
+    const config = createRuntimeConfig();
+    const orderId = "order_anota-105";
+
+    trackImportedProviderOrder(context, {
+      externalOrderId: "anota-105",
+      importedOrderId: orderId,
+    });
+
+    try {
+      const response = await handlePatchKitchenTicketRoute(
+        createPatchRequest(
+          `/api/orders/${orderId}/tickets/kitchen-1`,
+          {
+            action: "complete",
+          },
+          createCookieHeader(config, "kitchen-1"),
+        ),
+        {
+          kitchenId: "kitchen-1",
+          orderId,
+        },
+        {
+          config,
+          now: new Date("2026-05-13T12:00:00.000Z"),
+          provider,
+          repository: context.repository,
+        },
+      );
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        ok: true,
+        providerReadySync: {
+          status: "failed",
+          reason: "provider_request_failed",
+          providerMessage: "upstream unavailable",
+        },
+      });
+      expect(markOrderReady).toHaveBeenCalledWith("anota-105");
+      expect(
+        context.repository
+          .getOrderAggregate(orderId)
+          ?.items.every((item) => item.status === "ready"),
+      ).toBe(true);
     } finally {
       context.close();
     }

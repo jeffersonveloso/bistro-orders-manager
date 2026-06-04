@@ -7,19 +7,25 @@ import {
   jsonNoStore,
   readJsonObject,
 } from "@/app/api/_lib/provider-sync-route";
+import { syncProviderOrderReadyIfEligible } from "@/src/application/provider-order-ready-sync-service";
 import type { ProductionRepository } from "@/src/application/ports";
 import { AreaAuthorizationError } from "@/src/application/area-access-service";
+import type { OrderSyncProviderPort } from "@/src/application/ports";
 import {
   completeTicketProduction,
+  getOrderDetailData,
   startTicketProduction,
 } from "@/src/application/production-service";
 import { isKitchenId, resolveKitchenReference } from "@/src/domain/production";
+import { createConfiguredOrderSyncProvider } from "@/src/infrastructure/order-provider-factory";
 import { getProductionRepository } from "@/src/infrastructure/sqlite";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 interface KitchenTicketRouteDependencies extends AreaAccessRouteDependencies {
+  env?: NodeJS.ProcessEnv;
+  provider?: OrderSyncProviderPort;
   repository?: ProductionRepository;
 }
 
@@ -108,8 +114,9 @@ export async function handlePatchKitchenTicketRoute(
         return bodyResult.response;
       }
 
-      return handlePatchKitchenTicket(
+      return handlePatchKitchenTicketRouteWithProviderSync(
         repository,
+        dependencies,
         {
           action:
             typeof bodyResult.value.action === "string"
@@ -122,6 +129,47 @@ export async function handlePatchKitchenTicketRoute(
     },
     dependencies,
   );
+}
+
+async function handlePatchKitchenTicketRouteWithProviderSync(
+  repository: ProductionRepository,
+  dependencies: KitchenTicketRouteDependencies,
+  input: {
+    action?: string;
+    kitchenId: string;
+    orderId: string;
+  },
+) {
+  const previousOrderStatusKey =
+    input.action === "complete"
+      ? getOrderDetailData(repository, input.orderId)?.orderStatusKey
+      : undefined;
+  const response = handlePatchKitchenTicket(repository, input);
+
+  if (response.status !== 200 || input.action !== "complete") {
+    return response;
+  }
+
+  const providerReadySync = await syncProviderOrderReadyIfEligible(
+    repository,
+    dependencies.provider ??
+      createConfiguredOrderSyncProvider(dependencies.env ?? process.env),
+    {
+      orderId: input.orderId,
+      previousOrderStatusKey,
+    },
+  );
+
+  if (providerReadySync.status === "failed") {
+    console.error(
+      `[provider-ready-sync] failed to mark order ${input.orderId} as ready in provider: ${providerReadySync.providerMessage ?? providerReadySync.reason}`,
+    );
+  }
+
+  return jsonNoStore({
+    ok: true,
+    providerReadySync,
+  });
 }
 
 export async function PATCH(

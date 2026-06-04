@@ -443,5 +443,12 @@ export function createMockOrderSyncProvider(): OrderSyncProviderPort {
     toProductionInput(snapshot) {
       return productionInputFromSnapshot(snapshot);
     },
+    async markOrderReady() {
+      return {
+        status: "skipped",
+        providerMessage:
+          "O provider mock nao publica automaticamente o pedido como pronto.",
+      };
+    },
   };
 }
