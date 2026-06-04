@@ -1891,6 +1891,169 @@ describe("provider sync service", () => {
     }
   });
 
+  it("keeps existing new items as new when a provider-projected ready kitchen receives a new item", async () => {
+    const snapshot = createSnapshot("external-projected-ready-added-item", {
+      providerStatus: "finalized",
+      providerUpdatedAt: "2026-06-04T12:00:00.000Z",
+      items: [
+        {
+          externalItemId: "external-projected-ready-added-item-drink",
+          catalogExternalId: "iced-coffee",
+          name: "Café gelado",
+          quantity: 1,
+          modifiers: [],
+        },
+        {
+          externalItemId: "external-projected-ready-added-item-juice",
+          catalogExternalId: "orange-juice",
+          name: "Suco de laranja",
+          quantity: 1,
+          modifiers: [],
+        },
+      ],
+    });
+    const provider = createMutableSyncProvider([snapshot]);
+    const context = createProductionTestContext();
+    const service = createProviderSyncService({
+      changedOrderAutoApplyMode: "all",
+      provider,
+      repository: context.repository,
+    });
+
+    try {
+      const imported = await service.handleWebhook({
+        provider: "anota_ai",
+        deliveryKey: "delivery-projected-ready-added-item-1",
+        eventType: "order.confirmed",
+        externalOrderId: snapshot.externalOrderId,
+        payload: { id: snapshot.externalOrderId },
+      });
+
+      provider.setSnapshot(
+        createSnapshot("external-projected-ready-added-item", {
+          providerStatus: "finalized",
+          providerUpdatedAt: "2026-06-04T12:08:00.000Z",
+          items: [
+            {
+              externalItemId: "external-projected-ready-added-item-drink",
+              catalogExternalId: "iced-coffee",
+              name: "Café gelado",
+              quantity: 1,
+              modifiers: [],
+            },
+            {
+              externalItemId: "external-projected-ready-added-item-juice",
+              catalogExternalId: "orange-juice",
+              name: "Suco de laranja",
+              quantity: 1,
+              modifiers: [],
+            },
+            {
+              externalItemId: "external-projected-ready-added-item-cappuccino",
+              catalogExternalId: "cappuccino",
+              name: "Cappuccino",
+              quantity: 1,
+              modifiers: [],
+            },
+          ],
+        }),
+      );
+
+      const changed = await service.handleWebhook({
+        provider: "anota_ai",
+        deliveryKey: "delivery-projected-ready-added-item-2",
+        eventType: "order.updated",
+        externalOrderId: snapshot.externalOrderId,
+        payload: { id: snapshot.externalOrderId },
+      });
+
+      const aggregate = context.repository.getOrderAggregate(imported.orderId!);
+      const detail = getOrderDetailData(
+        context.repository,
+        imported.orderId!,
+        "kitchen-1",
+      );
+      const kitchen1Ticket = getDashboardData(context.repository).kitchens
+        .find((kitchen) => kitchen.id === testKitchenIds.kitchen1)
+        ?.columns.flatMap((column) => column.tickets)
+        .find((ticket) => ticket.orderId === imported.orderId);
+
+      expect(changed).toEqual(
+        expect.objectContaining({
+          status: "completed",
+          outcome: "applied",
+          exceptionKind: null,
+        }),
+      );
+      expect(
+        aggregate?.items
+          .filter((item) => item.kitchenId === testKitchenIds.kitchen1)
+          .map((item) => ({
+            externalItemId: item.externalItemId,
+            status: item.status,
+          })),
+      ).toEqual([
+        {
+          externalItemId: "external-projected-ready-added-item-drink",
+          status: "new",
+        },
+        {
+          externalItemId: "external-projected-ready-added-item-juice",
+          status: "new",
+        },
+        {
+          externalItemId: "external-projected-ready-added-item-cappuccino",
+          status: "new",
+        },
+      ]);
+      expect(kitchen1Ticket).toEqual(
+        expect.objectContaining({
+          orderId: imported.orderId,
+          ticketStatus: "in_preparation",
+          currentItems: expect.arrayContaining([
+            expect.objectContaining({
+              name: "Café gelado",
+              status: "new",
+            }),
+            expect.objectContaining({
+              name: "Suco de laranja",
+              status: "new",
+            }),
+            expect.objectContaining({
+              name: "Cappuccino",
+              status: "new",
+              externalStatus: expect.objectContaining({
+                kind: "changed",
+                label: "Adicionado depois",
+              }),
+            }),
+          ]),
+        }),
+      );
+      expect(detail).toEqual(
+        expect.objectContaining({
+          focusTicketStatus: "in_preparation",
+          focusItems: expect.arrayContaining([
+            expect.objectContaining({
+              name: "Café gelado",
+              status: "new",
+            }),
+            expect.objectContaining({
+              name: "Suco de laranja",
+              status: "new",
+            }),
+            expect.objectContaining({
+              name: "Cappuccino",
+              status: "new",
+            }),
+          ]),
+        }),
+      );
+    } finally {
+      context.close();
+    }
+  });
+
   it("keeps previously canceled items visible when a new item later reopens the ticket", async () => {
     const snapshot = createSnapshot("external-projected-ready-removed-then-added", {
       providerStatus: "finalized",
@@ -2035,6 +2198,133 @@ describe("provider sync service", () => {
               label: "Adicionado depois",
             }),
             status: "new",
+          }),
+        ]),
+      );
+    } finally {
+      context.close();
+    }
+  });
+
+  it("keeps one duplicated item visible as canceled when the provider removes only one matching occurrence", async () => {
+    const snapshot = createSnapshot("external-duplicate-route-removal", {
+      items: [
+        {
+          externalItemId: "external-duplicate-route-removal-drink-1",
+          catalogExternalId: "iced-coffee",
+          name: "Café gelado",
+          quantity: 1,
+          modifiers: [],
+        },
+        {
+          externalItemId: "external-duplicate-route-removal-drink-2",
+          catalogExternalId: "iced-coffee",
+          name: "Café gelado",
+          quantity: 1,
+          modifiers: [],
+        },
+        {
+          externalItemId: "external-duplicate-route-removal-bakery",
+          catalogExternalId: "croissant",
+          name: "Croissant",
+          quantity: 1,
+          modifiers: [],
+        },
+      ],
+    });
+    const provider = createMutableSyncProvider([snapshot]);
+    const context = createProductionTestContext();
+    const service = createProviderSyncService({
+      changedOrderAutoApplyMode: "all",
+      provider,
+      repository: context.repository,
+    });
+
+    try {
+      const imported = await service.handleWebhook({
+        provider: "anota_ai",
+        deliveryKey: "delivery-duplicate-route-removal-1",
+        eventType: "order.confirmed",
+        externalOrderId: snapshot.externalOrderId,
+        payload: { id: snapshot.externalOrderId },
+      });
+
+      provider.setSnapshot(
+        createSnapshot("external-duplicate-route-removal", {
+          providerUpdatedAt: "2026-06-04T12:08:00.000Z",
+          items: [
+            {
+              externalItemId: "external-duplicate-route-removal-drink-1",
+              catalogExternalId: "iced-coffee",
+              name: "Café gelado",
+              quantity: 1,
+              modifiers: [],
+            },
+            {
+              externalItemId: "external-duplicate-route-removal-bakery",
+              catalogExternalId: "croissant",
+              name: "Croissant",
+              quantity: 1,
+              modifiers: [],
+            },
+          ],
+        }),
+      );
+
+      const changed = await service.handleWebhook({
+        provider: "anota_ai",
+        deliveryKey: "delivery-duplicate-route-removal-2",
+        eventType: "order.updated",
+        externalOrderId: snapshot.externalOrderId,
+        payload: { id: snapshot.externalOrderId },
+      });
+
+      const aggregate = context.repository.getOrderAggregate(imported.orderId!);
+      const detail = getOrderDetailData(
+        context.repository,
+        imported.orderId!,
+        "kitchen-1",
+      );
+
+      expect(changed).toEqual(
+        expect.objectContaining({
+          status: "completed",
+          outcome: "applied",
+          exceptionKind: null,
+        }),
+      );
+      expect(
+        aggregate?.items
+          .filter((item) => item.menuItemId === "iced-coffee")
+          .map((item) => ({
+            externalItemId: item.externalItemId,
+            providerRemovedAt: item.providerRemovedAt,
+          }))
+          .sort((left, right) =>
+            left.externalItemId.localeCompare(right.externalItemId),
+          ),
+      ).toEqual([
+        {
+          externalItemId: "external-duplicate-route-removal-drink-1",
+          providerRemovedAt: null,
+        },
+        {
+          externalItemId: "external-duplicate-route-removal-drink-2",
+          providerRemovedAt: expect.any(String),
+        },
+      ]);
+      expect(detail?.focusItems).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            externalStatus: null,
+            name: "Café gelado",
+          }),
+          expect.objectContaining({
+            externalStatus: expect.objectContaining({
+              kind: "canceled",
+              label: "Cancelado",
+            }),
+            name: "Café gelado",
           }),
         ]),
       );

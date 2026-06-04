@@ -517,6 +517,11 @@ function buildAppliedSplitOrderResult({
     aggregate,
     previousProviderStatus,
   );
+  const reopenedKitchenIds = collectReopenedKitchenIdsFromChangeDetails(
+    changeDetails,
+    aggregate,
+    nextSplitOrder,
+  );
   const reopeningItemIds = collectReopenedItemIdsFromChangeDetails(
     changeDetails,
     aggregate,
@@ -569,7 +574,9 @@ function buildAppliedSplitOrderResult({
         (addedExternalItemIds.has(item.externalItemId) ? appliedAt : null),
       providerRemovedAt: null,
       status: resolveAppliedItemStatus(existingItem?.status ?? null, {
-        preserveReady: priorReadyKitchenIds.has(item.kitchenId),
+        preserveReady:
+          priorReadyKitchenIds.has(item.kitchenId) &&
+          !reopenedKitchenIds.has(item.kitchenId),
         reopenItem:
           existingItem?.id != null && reopeningItemIds.has(existingItem.id),
       }),
@@ -589,7 +596,9 @@ function buildAppliedSplitOrderResult({
       ...removedItem,
       providerRemovedAt: removedItem.providerRemovedAt ?? appliedAt,
       status: resolveAppliedItemStatus(removedItem.status, {
-        preserveReady: priorReadyKitchenIds.has(removedItem.kitchenId),
+        preserveReady:
+          priorReadyKitchenIds.has(removedItem.kitchenId) &&
+          !reopenedKitchenIds.has(removedItem.kitchenId),
         reopenItem: reopeningItemIds.has(removedItem.id),
       }),
       updatedAt: appliedAt,
@@ -600,7 +609,9 @@ function buildAppliedSplitOrderResult({
     return {
       ...ticket,
       createdAt: existingTicket?.createdAt ?? appliedAt,
-      startedAt: existingTicket?.startedAt ?? null,
+      startedAt:
+        existingTicket?.startedAt ??
+        (reopenedKitchenIds.has(ticket.kitchenId) ? appliedAt : null),
       updatedAt: appliedAt,
     };
   });
@@ -760,6 +771,66 @@ function collectPriorReadyKitchenIds(
   }
 
   return readyKitchenIds;
+}
+
+function collectReopenedKitchenIdsFromChangeDetails(
+  details: unknown,
+  aggregate: OrderAggregate,
+  nextSplitOrder: SplitOrderResult,
+) {
+  if (!isRecord(details)) {
+    return new Set<string>();
+  }
+
+  const diffs = Array.isArray(details.diffs) ? details.diffs : [];
+  const kitchenIds = new Set<string>();
+  const nextItemsByExternalId = new Map(
+    nextSplitOrder.items.map((item) => [item.externalItemId, item] as const),
+  );
+
+  for (const rawDiff of diffs) {
+    if (!isRecord(rawDiff)) {
+      continue;
+    }
+
+    const type = normalizeOptionalString(
+      typeof rawDiff.type === "string" ? rawDiff.type : null,
+    );
+
+    if (type === "item_added") {
+      const externalItemId = normalizeOptionalString(
+        typeof rawDiff.externalItemId === "string"
+          ? rawDiff.externalItemId
+          : null,
+      );
+
+      if (!externalItemId) {
+        continue;
+      }
+
+      const nextItem = nextItemsByExternalId.get(externalItemId);
+
+      if (nextItem) {
+        kitchenIds.add(nextItem.kitchenId);
+      }
+
+      continue;
+    }
+
+    if (type !== "modifiers_changed") {
+      continue;
+    }
+
+    if (isRemovalOnlyModifierDiff(rawDiff.before, rawDiff.after)) {
+      continue;
+    }
+
+    for (const item of resolveAggregateItemsForDiff(aggregate, rawDiff)) {
+      kitchenIds.add(item.kitchenId);
+    }
+  }
+
+  return kitchenIds;
 }
 
 function collectReopenedItemIdsFromChangeDetails(
@@ -1951,18 +2022,82 @@ function classifyRelevantChange({
       importedOrder,
       snapshot.externalOrderId,
     );
-  const baselineItemsByExternalId = new Map(
-    expectedBaseline.items.map((item) => [item.matchKey, item]),
+  const baselineItemsByMatchKey = groupComparisonItemsByMatchKey(
+    expectedBaseline.items,
   );
-  const currentItemsByExternalId = new Map(
-    current.items.map((item) => [item.matchKey, item]),
-  );
+  const currentItemsByMatchKey = groupComparisonItemsByMatchKey(current.items);
   const diffs: RelevantChangeDiff[] = [];
 
-  for (const [matchKey, baselineItem] of baselineItemsByExternalId) {
-    const currentItem = currentItemsByExternalId.get(matchKey);
+  const allMatchKeys = new Set([
+    ...baselineItemsByMatchKey.keys(),
+    ...currentItemsByMatchKey.keys(),
+  ]);
 
-    if (!currentItem) {
+  for (const matchKey of allMatchKeys) {
+    const comparison = pairComparisonItems(
+      baselineItemsByMatchKey.get(matchKey) ?? [],
+      currentItemsByMatchKey.get(matchKey) ?? [],
+    );
+
+    for (const { baselineItem, currentItem } of comparison.pairs) {
+      if (
+        baselineItem.catalogExternalId &&
+        currentItem.catalogExternalId !== baselineItem.catalogExternalId
+      ) {
+        diffs.push({
+          type: "menu_item_changed",
+          externalItemId: baselineItem.externalItemId,
+          matchKey,
+          before: baselineItem.catalogExternalId,
+          after: currentItem.catalogExternalId,
+        });
+      }
+
+      if (currentItem.name !== baselineItem.name) {
+        diffs.push({
+          type: "name_changed",
+          externalItemId: baselineItem.externalItemId,
+          matchKey,
+          before: baselineItem.name,
+          after: currentItem.name,
+        });
+      }
+
+      if (currentItem.quantity !== baselineItem.quantity) {
+        diffs.push({
+          type: "quantity_changed",
+          externalItemId: baselineItem.externalItemId,
+          matchKey,
+          before: baselineItem.quantity,
+          after: currentItem.quantity,
+        });
+      }
+
+      if (normalizeNullableText(currentItem.notes) !== baselineItem.notes) {
+        diffs.push({
+          type: "item_notes_changed",
+          externalItemId: baselineItem.externalItemId,
+          matchKey,
+          before: baselineItem.notes,
+          after: normalizeNullableText(currentItem.notes),
+        });
+      }
+
+      if (
+        modifiersSignature(currentItem.modifiers) !==
+        modifiersSignature(baselineItem.modifiers)
+      ) {
+        diffs.push({
+          type: "modifiers_changed",
+          externalItemId: baselineItem.externalItemId,
+          matchKey,
+          before: baselineItem.modifiers,
+          after: currentItem.modifiers,
+        });
+      }
+    }
+
+    for (const baselineItem of comparison.removed) {
       diffs.push({
         type: "item_removed",
         externalItemId: baselineItem.externalItemId,
@@ -1974,65 +2109,9 @@ function classifyRelevantChange({
           quantity: baselineItem.quantity,
         },
       });
-      continue;
     }
 
-    if (
-      baselineItem.catalogExternalId &&
-      currentItem.catalogExternalId !== baselineItem.catalogExternalId
-    ) {
-      diffs.push({
-        type: "menu_item_changed",
-        externalItemId: baselineItem.externalItemId,
-        matchKey,
-        before: baselineItem.catalogExternalId,
-        after: currentItem.catalogExternalId,
-      });
-    }
-
-    if (currentItem.name !== baselineItem.name) {
-      diffs.push({
-        type: "name_changed",
-        externalItemId: baselineItem.externalItemId,
-        matchKey,
-        before: baselineItem.name,
-        after: currentItem.name,
-      });
-    }
-
-    if (currentItem.quantity !== baselineItem.quantity) {
-      diffs.push({
-        type: "quantity_changed",
-        externalItemId: baselineItem.externalItemId,
-        matchKey,
-        before: baselineItem.quantity,
-        after: currentItem.quantity,
-      });
-    }
-
-    if (normalizeNullableText(currentItem.notes) !== baselineItem.notes) {
-      diffs.push({
-        type: "item_notes_changed",
-        externalItemId: baselineItem.externalItemId,
-        matchKey,
-        before: baselineItem.notes,
-        after: normalizeNullableText(currentItem.notes),
-      });
-    }
-
-    if (modifiersSignature(currentItem.modifiers) !== modifiersSignature(baselineItem.modifiers)) {
-      diffs.push({
-        type: "modifiers_changed",
-        externalItemId: baselineItem.externalItemId,
-        matchKey,
-        before: baselineItem.modifiers,
-        after: currentItem.modifiers,
-      });
-    }
-  }
-
-  for (const [matchKey, currentItem] of currentItemsByExternalId) {
-    if (!baselineItemsByExternalId.has(matchKey)) {
+    for (const currentItem of comparison.added) {
       diffs.push({
         type: "item_added",
         externalItemId: currentItem.externalItemId,
@@ -2061,6 +2140,90 @@ function classifyRelevantChange({
     diffs,
     relevant: diffs.length > 0,
   };
+}
+
+function groupComparisonItemsByMatchKey(items: SnapshotComparisonItem[]) {
+  const groups = new Map<string, SnapshotComparisonItem[]>();
+
+  for (const item of items) {
+    const group = groups.get(item.matchKey);
+
+    if (group) {
+      group.push(item);
+      continue;
+    }
+
+    groups.set(item.matchKey, [item]);
+  }
+
+  return groups;
+}
+
+function pairComparisonItems(
+  baselineItems: SnapshotComparisonItem[],
+  currentItems: SnapshotComparisonItem[],
+) {
+  const currentPool = [...currentItems];
+  const pairs: Array<{
+    baselineItem: SnapshotComparisonItem;
+    currentItem: SnapshotComparisonItem;
+  }> = [];
+  const removed: SnapshotComparisonItem[] = [];
+
+  for (const baselineItem of baselineItems) {
+    const exactExternalIdIndex = currentPool.findIndex(
+      (currentItem) => currentItem.externalItemId === baselineItem.externalItemId,
+    );
+
+    if (exactExternalIdIndex >= 0) {
+      pairs.push({
+        baselineItem,
+        currentItem: currentPool.splice(exactExternalIdIndex, 1)[0],
+      });
+      continue;
+    }
+
+    const matchingContentIndex = currentPool.findIndex(
+      (currentItem) =>
+        buildComparisonItemContentSignature(currentItem) ===
+        buildComparisonItemContentSignature(baselineItem),
+    );
+
+    if (matchingContentIndex >= 0) {
+      pairs.push({
+        baselineItem,
+        currentItem: currentPool.splice(matchingContentIndex, 1)[0],
+      });
+      continue;
+    }
+
+    if (currentPool.length > 0) {
+      pairs.push({
+        baselineItem,
+        currentItem: currentPool.shift()!,
+      });
+      continue;
+    }
+
+    removed.push(baselineItem);
+  }
+
+  return {
+    pairs,
+    removed,
+    added: currentPool,
+  };
+}
+
+function buildComparisonItemContentSignature(item: SnapshotComparisonItem) {
+  return [
+    item.routingKey ?? "",
+    item.catalogExternalId ?? "",
+    item.name,
+    item.notes ?? "",
+    String(item.quantity),
+    modifiersSignature(item.modifiers),
+  ].join("::");
 }
 
 function buildComparisonState(
