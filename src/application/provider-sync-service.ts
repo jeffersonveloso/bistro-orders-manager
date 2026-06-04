@@ -544,6 +544,9 @@ function buildAppliedSplitOrderResult({
     changeDetails,
     aggregate,
   );
+  const previouslyRemovedItems = aggregate.items.filter(
+    (item) => item.providerRemovedAt,
+  );
   const nextItems = nextSplitOrder.items.map((item) => {
     const existingItem = resolveExistingItemForApply({
       claimedExistingItemIds,
@@ -573,14 +576,18 @@ function buildAppliedSplitOrderResult({
       updatedAt: appliedAt,
     };
   });
-  const preservedRemovedItems = removedItems
+  const preservedRemovedItems = [
+    ...new Map(
+      [...previouslyRemovedItems, ...removedItems].map((item) => [item.id, item] as const),
+    ).values(),
+  ]
     .filter(
       (removedItem) =>
         !nextItems.some((nextItem) => nextItem.id === removedItem.id),
     )
     .map((removedItem) => ({
       ...removedItem,
-      providerRemovedAt: appliedAt,
+      providerRemovedAt: removedItem.providerRemovedAt ?? appliedAt,
       status: resolveAppliedItemStatus(removedItem.status, {
         preserveReady: priorReadyKitchenIds.has(removedItem.kitchenId),
         reopenItem: reopeningItemIds.has(removedItem.id),
