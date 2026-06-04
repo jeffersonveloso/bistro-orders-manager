@@ -945,7 +945,7 @@ describe("provider sync service", () => {
     }
   });
 
-  it("applies production-affecting changes automatically when configured and records the alert trail", async () => {
+  it("applies production-affecting changes automatically without resetting local item progress", async () => {
     const snapshot = createSnapshot("external-auto-apply-all");
     const provider = createMutableSyncProvider([snapshot]);
     const context = createProductionTestContext();
@@ -1024,7 +1024,7 @@ describe("provider sync service", () => {
       ).toEqual(
         expect.objectContaining({
           quantity: 3,
-          status: "new",
+          status: "ready",
         }),
       );
       expect(changedException).toEqual(
@@ -1064,6 +1064,104 @@ describe("provider sync service", () => {
             label: "Mudança externa",
           }),
         ]),
+      );
+    } finally {
+      context.close();
+    }
+  });
+
+  it("preserves local production status when a manager applies provider changes manually", async () => {
+    const snapshot = createSnapshot("external-manual-status-preserve");
+    const provider = createMutableSyncProvider([snapshot]);
+    const context = createProductionTestContext();
+    const service = createProviderSyncService({
+      changedOrderAutoApplyMode: "off",
+      provider,
+      repository: context.repository,
+    });
+
+    try {
+      const imported = await service.handleWebhook({
+        provider: "anota_ai",
+        deliveryKey: "delivery-manual-status-preserve-1",
+        eventType: "order.confirmed",
+        externalOrderId: snapshot.externalOrderId,
+        payload: { id: snapshot.externalOrderId },
+      });
+
+      context.repository.updateItemStatus(
+        imported.orderId!,
+        `${imported.orderId}__external-manual-status-preserve-drink`,
+        "ready",
+      );
+
+      provider.setSnapshot(
+        createSnapshot("external-manual-status-preserve", {
+          providerUpdatedAt: "2026-05-11T12:06:00.000Z",
+          items: [
+            {
+              externalItemId: "external-manual-status-preserve-drink",
+              catalogExternalId: "iced-coffee",
+              name: "Café gelado",
+              quantity: 2,
+              notes: "Sem açúcar",
+              modifiers: [],
+            },
+            {
+              externalItemId: "external-manual-status-preserve-bakery",
+              catalogExternalId: "croissant",
+              name: "Croissant",
+              quantity: 1,
+              modifiers: [],
+            },
+          ],
+        }),
+      );
+
+      await service.handleWebhook({
+        provider: "anota_ai",
+        deliveryKey: "delivery-manual-status-preserve-2",
+        eventType: "order.updated",
+        externalOrderId: snapshot.externalOrderId,
+        payload: { id: snapshot.externalOrderId },
+      });
+
+      const changedException = context.repository
+        .listSyncExceptionsForOrder(imported.orderId!)
+        .find((exception) => exception.kind === "changed_externally");
+
+      if (!changedException) {
+        throw new Error("Expected changed_externally exception before manual apply");
+      }
+
+      await service.applyChangedException({
+        appliedVia: "manager_apply",
+        exceptionId: changedException.id,
+        orderId: imported.orderId!,
+      });
+
+      expect(
+        context.repository
+          .getOrderAggregate(imported.orderId!)
+          ?.items.find(
+            (item) =>
+              item.externalItemId === "external-manual-status-preserve-drink",
+          ),
+      ).toEqual(
+        expect.objectContaining({
+          quantity: 2,
+          status: "ready",
+        }),
+      );
+      expect(
+        context.repository
+          .listSyncExceptionsForOrder(imported.orderId!)
+          .find((exception) => exception.id === changedException.id),
+      ).toEqual(
+        expect.objectContaining({
+          resolvedVia: "manager_apply",
+          status: "resolved",
+        }),
       );
     } finally {
       context.close();
@@ -1545,6 +1643,135 @@ describe("provider sync service", () => {
           status: "resolved",
           resolvedVia: "sync_auto_apply",
         }),
+      );
+    } finally {
+      context.close();
+    }
+  });
+
+  it("keeps canceled modifiers visible and preserves local status when the provider changes the item external id", async () => {
+    const snapshot = createSnapshot("external-apply-removed-modifier-id-churn", {
+      items: [
+        {
+          externalItemId: "external-apply-removed-modifier-id-churn-drink-v1",
+          catalogExternalId: "iced-coffee",
+          name: "Café gelado",
+          quantity: 1,
+          modifiers: [
+            {
+              name: "Queijo extra",
+              quantity: 1,
+            },
+          ],
+        },
+        {
+          externalItemId: "external-apply-removed-modifier-id-churn-bakery",
+          catalogExternalId: "croissant",
+          name: "Croissant",
+          quantity: 1,
+          modifiers: [],
+        },
+      ],
+    });
+    const provider = createMutableSyncProvider([snapshot]);
+    const context = createProductionTestContext();
+    const service = createProviderSyncService({
+      changedOrderAutoApplyMode: "all",
+      provider,
+      repository: context.repository,
+    });
+
+    try {
+      const imported = await service.handleWebhook({
+        provider: "anota_ai",
+        deliveryKey: "delivery-apply-removed-modifier-id-churn-1",
+        eventType: "order.confirmed",
+        externalOrderId: snapshot.externalOrderId,
+        payload: { id: snapshot.externalOrderId },
+      });
+
+      context.repository.updateItemStatus(
+        imported.orderId!,
+        `${imported.orderId}__external-apply-removed-modifier-id-churn-drink-v1`,
+        "ready",
+      );
+
+      provider.setSnapshot(
+        createSnapshot("external-apply-removed-modifier-id-churn", {
+          providerUpdatedAt: "2026-05-11T12:09:00.000Z",
+          items: [
+            {
+              externalItemId: "external-apply-removed-modifier-id-churn-drink-v2",
+              catalogExternalId: "iced-coffee",
+              name: "Café gelado",
+              quantity: 1,
+              modifiers: [],
+            },
+            {
+              externalItemId: "external-apply-removed-modifier-id-churn-bakery",
+              catalogExternalId: "croissant",
+              name: "Croissant",
+              quantity: 1,
+              modifiers: [],
+            },
+          ],
+        }),
+      );
+
+      const changed = await service.handleWebhook({
+        provider: "anota_ai",
+        deliveryKey: "delivery-apply-removed-modifier-id-churn-2",
+        eventType: "order.updated",
+        externalOrderId: snapshot.externalOrderId,
+        payload: { id: snapshot.externalOrderId },
+      });
+
+      const aggregate = context.repository.getOrderAggregate(imported.orderId!);
+      const detail = getOrderDetailData(
+        context.repository,
+        imported.orderId!,
+        "kitchen-1",
+      );
+      const drinkItem = aggregate?.items.find((item) => item.name === "Café gelado");
+
+      expect(changed).toEqual(
+        expect.objectContaining({
+          status: "completed",
+          outcome: "applied",
+          exceptionKind: null,
+        }),
+      );
+      expect(
+        aggregate?.items.filter((item) => item.name === "Café gelado"),
+      ).toHaveLength(1);
+      expect(drinkItem).toEqual(
+        expect.objectContaining({
+          externalItemId:
+            "external-apply-removed-modifier-id-churn-drink-v2",
+          status: "ready",
+          modifiers: [
+            expect.objectContaining({
+              name: "Queijo extra",
+              quantity: 1,
+              status: "canceled",
+            }),
+          ],
+        }),
+      );
+      expect(detail?.focusItems).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            name: "Café gelado",
+            status: "ready",
+            modifiers: [
+              expect.objectContaining({
+                name: "Queijo extra",
+                quantity: 1,
+                status: "canceled",
+              }),
+            ],
+          }),
+        ]),
       );
     } finally {
       context.close();

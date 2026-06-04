@@ -501,25 +501,50 @@ function buildAppliedSplitOrderResult({
   const existingItemsByExternalId = new Map(
     aggregate.items.map((item) => [item.externalItemId, item] as const),
   );
+  const existingActiveItemsByLookupKey = new Map<
+    string,
+    OrderAggregate["items"][number][]
+  >();
   const existingTicketsByKitchenId = new Map(
     aggregate.tickets.map((ticket) => [ticket.kitchenId, ticket] as const),
   );
+  const claimedExistingItemIds = new Set<string>();
+
+  for (const item of aggregate.items) {
+    if (item.providerRemovedAt) {
+      continue;
+    }
+
+    const lookupKey = buildReconciliationItemLookupKey(item);
+    const existingItems = existingActiveItemsByLookupKey.get(lookupKey);
+
+    if (existingItems) {
+      existingItems.push(item);
+      continue;
+    }
+
+    existingActiveItemsByLookupKey.set(lookupKey, [item]);
+  }
+
   const addedExternalItemIds =
     collectAddedExternalItemIdsFromChangeDetails(changeDetails);
-  const itemsRequiringReset = collectItemResetsFromChangeDetails(
-    changeDetails,
-    aggregate,
-  );
   const removedItems = collectRemovedItemsFromChangeDetails(
     changeDetails,
     aggregate,
   );
   const nextItems = nextSplitOrder.items.map((item) => {
-    const existingItem = existingItemsByExternalId.get(item.externalItemId);
+    const existingItem = resolveExistingItemForApply({
+      claimedExistingItemIds,
+      existingActiveItemsByLookupKey,
+      existingItemsByExternalId,
+      nextItem: item,
+    });
 
     return {
       ...item,
+      id: existingItem?.id ?? item.id,
       createdAt: existingItem?.createdAt ?? appliedAt,
+      externalItemId: item.externalItemId,
       modifiers: mergeAppliedModifiers({
         existingModifiers: existingItem?.modifiers ?? [],
         nextModifiers: item.modifiers ?? [],
@@ -528,10 +553,7 @@ function buildAppliedSplitOrderResult({
         existingItem?.providerAddedAt ??
         (addedExternalItemIds.has(item.externalItemId) ? appliedAt : null),
       providerRemovedAt: null,
-      status: resolveAppliedItemStatus(
-        existingItem?.status ?? null,
-        existingItem ? itemsRequiringReset.has(existingItem.id) : false,
-      ),
+      status: resolveAppliedItemStatus(existingItem?.status ?? null),
       updatedAt: appliedAt,
     };
   });
@@ -584,6 +606,41 @@ function buildAppliedSplitOrderResult({
   } satisfies SplitOrderResult;
 }
 
+function resolveExistingItemForApply({
+  claimedExistingItemIds,
+  existingActiveItemsByLookupKey,
+  existingItemsByExternalId,
+  nextItem,
+}: {
+  claimedExistingItemIds: Set<string>;
+  existingActiveItemsByLookupKey: Map<
+    string,
+    OrderAggregate["items"][number][]
+  >;
+  existingItemsByExternalId: Map<string, OrderAggregate["items"][number]>;
+  nextItem: SplitOrderResult["items"][number];
+}) {
+  const exactMatch = existingItemsByExternalId.get(nextItem.externalItemId);
+
+  if (exactMatch && !claimedExistingItemIds.has(exactMatch.id)) {
+    claimedExistingItemIds.add(exactMatch.id);
+    return exactMatch;
+  }
+
+  const lookupKey = buildReconciliationItemLookupKey(nextItem);
+  const logicalMatches =
+    existingActiveItemsByLookupKey
+      .get(lookupKey)
+      ?.filter((item) => !claimedExistingItemIds.has(item.id)) ?? [];
+
+  if (logicalMatches.length !== 1) {
+    return null;
+  }
+
+  claimedExistingItemIds.add(logicalMatches[0].id);
+  return logicalMatches[0];
+}
+
 function mergeAppliedModifiers({
   existingModifiers,
   nextModifiers,
@@ -634,6 +691,20 @@ function buildOperationalModifierKey(
   });
 }
 
+function buildReconciliationItemLookupKey(
+  item: Pick<
+    OrderAggregate["items"][number],
+    "kitchenId" | "menuItemId" | "name" | "notes"
+  >,
+) {
+  return [
+    item.kitchenId,
+    item.menuItemId,
+    item.name.trim().toLowerCase(),
+    normalizeNullableText(item.notes) ?? "",
+  ].join("::");
+}
+
 function collectAddedExternalItemIdsFromChangeDetails(details: unknown) {
   if (!isRecord(details)) {
     return new Set<string>();
@@ -662,38 +733,6 @@ function collectAddedExternalItemIdsFromChangeDetails(details: unknown) {
   }
 
   return externalItemIds;
-}
-
-function collectItemResetsFromChangeDetails(
-  details: unknown,
-  aggregate: OrderAggregate,
-) {
-  if (!isRecord(details)) {
-    return new Set<string>();
-  }
-
-  const diffs = Array.isArray(details.diffs) ? details.diffs : [];
-  const itemIds = new Set<string>();
-
-  for (const rawDiff of diffs) {
-    if (!isRecord(rawDiff)) {
-      continue;
-    }
-
-    const type = normalizeOptionalString(
-      typeof rawDiff.type === "string" ? rawDiff.type : null,
-    );
-
-    if (!type || !doesDiffRequireItemReset(type, rawDiff)) {
-      continue;
-    }
-
-    for (const item of resolveAggregateItemsForDiff(aggregate, rawDiff)) {
-      itemIds.add(item.id);
-    }
-  }
-
-  return itemIds;
 }
 
 function collectRemovedItemsFromChangeDetails(
@@ -783,32 +822,6 @@ function resolveAggregateItemsForDiff(
   }
 
   return matches;
-}
-
-function doesDiffRequireItemReset(
-  type: string,
-  diff: Record<string, unknown>,
-) {
-  switch (type) {
-    case "item_added":
-    case "menu_item_changed":
-    case "name_changed":
-    case "item_notes_changed":
-    case "modifiers_changed":
-      return true;
-    case "quantity_changed": {
-      const beforeValue = asNullableNumber(diff.before);
-      const afterValue = asNullableNumber(diff.after);
-
-      if (beforeValue === null || afterValue === null) {
-        return true;
-      }
-
-      return afterValue > beforeValue;
-    }
-    default:
-      return false;
-  }
 }
 
 function shouldAutoApplyRelevantChange(
@@ -914,17 +927,12 @@ function buildModifierKeyCountMap(modifiers: SnapshotComparisonModifier[]) {
 
 function resolveAppliedItemStatus(
   currentStatus: OrderAggregate["items"][number]["status"] | null,
-  requiresReset: boolean,
 ) {
   if (!currentStatus) {
     return "new" as const;
   }
 
-  if (!requiresReset) {
-    return currentStatus;
-  }
-
-  return currentStatus === "in_preparation" ? "in_preparation" : "new";
+  return currentStatus;
 }
 
 async function runWebhookSync({
