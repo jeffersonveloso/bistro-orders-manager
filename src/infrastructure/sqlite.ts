@@ -1565,6 +1565,27 @@ function loadAggregateRows(db: SqliteDatabase) {
   };
 }
 
+function groupAggregateRowsByOrderId<
+  TRecord extends {
+    orderId: string;
+  },
+>(rows: TRecord[]) {
+  const groupedRows = new Map<string, TRecord[]>();
+
+  for (const row of rows) {
+    const currentRows = groupedRows.get(row.orderId);
+
+    if (currentRows) {
+      currentRows.push(row);
+      continue;
+    }
+
+    groupedRows.set(row.orderId, [row]);
+  }
+
+  return groupedRows;
+}
+
 function requireProviderName(value: string | null | undefined): ProviderName {
   const provider = parseProviderName(value);
 
@@ -2822,11 +2843,13 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
     },
     listOrderAggregates() {
       const { orders, tickets, items } = loadAggregateRows(db);
+      const ticketsByOrderId = groupAggregateRowsByOrderId(tickets);
+      const itemsByOrderId = groupAggregateRowsByOrderId(items);
 
       return orders.map<OrderAggregate>((order) => ({
         order,
-        tickets: tickets.filter((ticket) => ticket.orderId === order.id),
-        items: items.filter((item) => item.orderId === order.id),
+        tickets: ticketsByOrderId.get(order.id) ?? [],
+        items: itemsByOrderId.get(order.id) ?? [],
       }));
     },
     getOrderAggregate(orderId: string) {

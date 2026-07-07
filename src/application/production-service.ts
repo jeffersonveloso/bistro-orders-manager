@@ -18,6 +18,7 @@ import {
 } from "@/src/domain/production";
 import { type AccessRole, type AreaId } from "@/src/domain/area-access";
 import type {
+  ProviderOrderState,
   SyncExceptionKind,
   SyncExceptionRecord,
   SyncExceptionStatus,
@@ -310,11 +311,28 @@ function hasSyncReadSupport(
 interface ProductionReadContext {
   repository: ProductionRepository;
   kitchens: ReturnType<ProductionRepository["listKitchens"]>;
+  kitchenById: Map<KitchenId, ProductionReadContext["kitchens"][number]>;
   aggregates: OrderAggregate[];
   syncRepository: ProductionReadRepository | null;
   unresolvedExceptions: SyncExceptionRecord[];
   aggregateByOrderId: Map<string, OrderAggregate>;
+  aggregateByExternalOrderId: Map<string, OrderAggregate>;
   latestExceptionByOrderId: Map<string, SyncExceptionRecord>;
+  providerStateByOrderId: Map<string, ProviderOrderState>;
+  readSnapshotByOrderId: Map<string, AggregateReadSnapshot>;
+}
+
+interface AggregateReadSnapshot {
+  aggregate: OrderAggregate;
+  itemStatuses: Map<string, ExternalItemStatusPresentation>;
+  itemsByKitchenId: Map<KitchenId, OrderAggregate["items"]>;
+  localCancellation: LocalCancellationPresentation | null;
+  orderStatus: OrderStatus;
+  providerState: ProviderOrderState | undefined;
+  syncException: SyncExceptionRecord | undefined;
+  syncPresentation: SyncExceptionPresentation | null;
+  ticketByKitchenId: Map<KitchenId, OrderAggregate["tickets"][number]>;
+  ticketStatusesByKitchenId: Map<KitchenId, TicketStatus>;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -994,6 +1012,9 @@ function buildProductionReadContext(
   repository: ProductionRepository,
 ): ProductionReadContext {
   const kitchens = repository.listKitchens();
+  const kitchenById = new Map(
+    kitchens.map((kitchen) => [kitchen.id, kitchen] as const),
+  );
   const aggregates = repository
     .listOrderAggregates()
     .slice()
@@ -1009,6 +1030,9 @@ function buildProductionReadContext(
   const aggregateByOrderId = new Map(
     aggregates.map((aggregate) => [aggregate.order.id, aggregate] as const),
   );
+  const aggregateByExternalOrderId = new Map(
+    aggregates.map((aggregate) => [aggregate.order.externalId, aggregate] as const),
+  );
   const latestExceptionByOrderId = new Map<string, SyncExceptionRecord>();
 
   for (const exception of orderExceptions) {
@@ -1019,15 +1043,122 @@ function buildProductionReadContext(
     latestExceptionByOrderId.set(exception.orderId, exception);
   }
 
+  const providerStateByOrderId = new Map<string, ProviderOrderState>();
+
+  if (syncRepository) {
+    for (const aggregate of aggregates) {
+      const providerState = syncRepository.getProviderOrder({
+        provider: "anota_ai",
+        externalOrderId: aggregate.order.externalId,
+      });
+
+      if (providerState) {
+        providerStateByOrderId.set(aggregate.order.id, providerState);
+      }
+    }
+  }
+
+  const readSnapshotByOrderId = new Map<string, AggregateReadSnapshot>();
+
+  for (const aggregate of aggregates) {
+    const syncException = latestExceptionByOrderId.get(aggregate.order.id);
+    const providerState = providerStateByOrderId.get(aggregate.order.id);
+
+    readSnapshotByOrderId.set(
+      aggregate.order.id,
+      createAggregateReadSnapshot({
+        aggregate,
+        kitchens,
+        providerState,
+        syncException,
+      }),
+    );
+  }
+
   return {
     repository,
     kitchens,
+    kitchenById,
     aggregates,
     syncRepository,
     unresolvedExceptions,
     aggregateByOrderId,
+    aggregateByExternalOrderId,
     latestExceptionByOrderId,
+    providerStateByOrderId,
+    readSnapshotByOrderId,
   };
+}
+
+function createAggregateReadSnapshot({
+  aggregate,
+  kitchens,
+  providerState,
+  syncException,
+}: {
+  aggregate: OrderAggregate;
+  kitchens: Array<{ id: string; name: string }>;
+  providerState?: ProviderOrderState;
+  syncException?: SyncExceptionRecord;
+}) {
+  const itemsByKitchenId = groupItemsByKitchenId(aggregate.items);
+  const ticketByKitchenId = groupTicketsByKitchenId(aggregate.tickets);
+  const syncPresentation = syncException
+    ? toSyncExceptionPresentation(syncException)
+    : null;
+  const localCancellation = toLocalCancellationPresentation(
+    aggregate.order,
+    kitchens,
+  );
+  const itemStatuses = buildItemExternalStatuses(syncException, aggregate);
+  const ticketStatusesByKitchenId = buildOperationalTicketStatuses(
+    aggregate,
+    itemStatuses,
+    syncException,
+    providerState?.providerStatus,
+  );
+  const orderStatus = deriveOrderStatus(
+    aggregate.tickets.map((ticket) => ({
+      ...ticket,
+      status: ticketStatusesByKitchenId.get(ticket.kitchenId) ?? "new",
+    })),
+  );
+
+  return {
+    aggregate,
+    itemStatuses,
+    itemsByKitchenId,
+    localCancellation,
+    orderStatus,
+    providerState,
+    syncException,
+    syncPresentation,
+    ticketByKitchenId,
+    ticketStatusesByKitchenId,
+  } satisfies AggregateReadSnapshot;
+}
+
+function groupItemsByKitchenId(items: OrderAggregate["items"]) {
+  const itemsByKitchenId = new Map<KitchenId, OrderAggregate["items"]>();
+
+  for (const item of items) {
+    const kitchenItems = itemsByKitchenId.get(item.kitchenId);
+
+    if (kitchenItems) {
+      kitchenItems.push(item);
+      continue;
+    }
+
+    itemsByKitchenId.set(item.kitchenId, [item]);
+  }
+
+  return itemsByKitchenId;
+}
+
+function groupTicketsByKitchenId(tickets: OrderAggregate["tickets"]) {
+  return new Map(
+    tickets.map((ticket) => [ticket.kitchenId, ticket] as const),
+  );
 }
 
 function buildSalonSummary(
@@ -1053,38 +1184,12 @@ function buildSalonSummary(
 
   return orderedAggregates
     .map((aggregate) => {
-      const syncException = context.latestExceptionByOrderId.get(aggregate.order.id);
-      const providerState = context.syncRepository
-        ? context.syncRepository.getProviderOrder({
-            provider: "anota_ai",
-            externalOrderId: aggregate.order.externalId,
-          })
-        : undefined;
-      const itemStatuses = buildItemExternalStatuses(syncException, aggregate);
-      const ticketStatusesByKitchenId = buildOperationalTicketStatuses(
-        aggregate,
-        itemStatuses,
-        syncException,
-        providerState?.providerStatus,
-      );
+      const snapshot = context.readSnapshotByOrderId.get(aggregate.order.id);
+      const syncException = snapshot?.syncException;
 
       const ticketBreakdown = aggregate.tickets.map((ticket) => {
-        const kitchen = context.kitchens.find(
-          (candidate) => candidate.id === ticket.kitchenId,
-        );
-      const status =
-          ticketStatusesByKitchenId.get(ticket.kitchenId) ??
-          projectProviderStatusToTicketStatus(
-            deriveOperationalTicketStatus(
-              aggregate.order,
-              ticket,
-              aggregate.items.filter((item) => item.kitchenId === ticket.kitchenId),
-              itemStatuses,
-              syncException,
-            ),
-            providerState?.providerStatus,
-            ticket.providerReadyAt,
-          );
+        const kitchen = context.kitchenById.get(ticket.kitchenId);
+        const status = snapshot?.ticketStatusesByKitchenId.get(ticket.kitchenId) ?? "new";
 
         return {
           kitchenName: kitchen?.name ?? ticket.kitchenId,
@@ -1092,31 +1197,12 @@ function buildSalonSummary(
         };
       });
 
-      const orderStatus = deriveOrderStatus(
-        aggregate.tickets.map((ticket) => ({
-          ...ticket,
-          status:
-            ticketStatusesByKitchenId.get(ticket.kitchenId) ??
-            projectProviderStatusToTicketStatus(
-              deriveOperationalTicketStatus(
-                aggregate.order,
-                ticket,
-                aggregate.items.filter((item) => item.kitchenId === ticket.kitchenId),
-                itemStatuses,
-                syncException,
-              ),
-              providerState?.providerStatus,
-              ticket.providerReadyAt,
-            ),
-        })),
-      );
-
       return {
         orderId: aggregate.order.id,
         reference: aggregate.order.reference,
         customerName: aggregate.order.customerName,
         waiterName: aggregate.order.waiterName,
-        orderStatus: ORDER_STATUS_LABELS[orderStatus],
+        orderStatus: ORDER_STATUS_LABELS[snapshot?.orderStatus ?? "new"],
         hasOpenSyncException: Boolean(syncException),
         syncExceptionLabel: syncException
           ? SYNC_EXCEPTION_LABELS[syncException.kind]
@@ -1201,136 +1287,70 @@ export function getDashboardData(repository: ProductionRepository): DashboardDat
       )
       .map((aggregate) => aggregate.order.id),
   );
+  const cardsByKitchenId = new Map<KitchenId, BoardTicketCard[]>();
+
+  for (const kitchen of context.kitchens) {
+    cardsByKitchenId.set(kitchen.id, []);
+  }
+
+  for (const aggregate of context.aggregates) {
+    const snapshot = context.readSnapshotByOrderId.get(aggregate.order.id);
+
+    if (!snapshot) {
+      continue;
+    }
+
+    for (const ticket of aggregate.tickets) {
+      const kitchen = context.kitchenById.get(ticket.kitchenId);
+
+      if (!kitchen) {
+        continue;
+      }
+
+      const currentItems = snapshot.itemsByKitchenId.get(ticket.kitchenId) ?? [];
+      const otherTicket = aggregate.tickets.find(
+        (candidate) => candidate.kitchenId !== ticket.kitchenId,
+      );
+      const otherKitchenStatus = otherTicket
+        ? snapshot.ticketStatusesByKitchenId.get(otherTicket.kitchenId) ?? "new"
+        : null;
+
+      cardsByKitchenId.get(ticket.kitchenId)?.push({
+        orderId: aggregate.order.id,
+        ticketId: ticket.id,
+        kitchenId: kitchen.id,
+        kitchenName: kitchen.name,
+        reference: aggregate.order.reference,
+        customerName: aggregate.order.customerName,
+        waiterName: aggregate.order.waiterName,
+        ticketStatus: snapshot.ticketStatusesByKitchenId.get(ticket.kitchenId) ?? "new",
+        ticketStatusLabel:
+          TICKET_STATUS_LABELS[
+            snapshot.ticketStatusesByKitchenId.get(ticket.kitchenId) ?? "new"
+          ],
+        orderStatus: snapshot.orderStatus,
+        orderStatusLabel: ORDER_STATUS_LABELS[snapshot.orderStatus],
+        ageLabel: formatAgeLabel(aggregate.order.createdAt),
+        currentItems: toOrderItemPresentation(currentItems, snapshot.itemStatuses),
+        localCancellation: snapshot.localCancellation,
+        otherKitchenStatus: otherKitchenStatus
+          ? TICKET_STATUS_LABELS[otherKitchenStatus]
+          : null,
+        otherKitchenName: otherTicket
+          ? context.kitchenById.get(otherTicket.kitchenId)?.name ?? null
+          : null,
+        hasOpenSyncException: Boolean(snapshot.syncPresentation),
+        syncExceptionId: snapshot.syncPresentation?.id ?? null,
+        syncExceptionKind: snapshot.syncPresentation?.kind ?? null,
+        syncExceptionLabel: snapshot.syncPresentation?.label ?? null,
+        syncExceptionStatus: snapshot.syncPresentation?.status ?? null,
+        syncExceptionStatusLabel: snapshot.syncPresentation?.statusLabel ?? null,
+      });
+    }
+  }
 
   const kitchenBoards = context.kitchens.map((kitchen) => {
-    const cards = context.aggregates
-      .flatMap((aggregate) => {
-        const ticket = aggregate.tickets.find(
-          (candidate) => candidate.kitchenId === kitchen.id,
-        );
-
-        if (!ticket) {
-          return [];
-        }
-
-        const ticketItems = aggregate.items.filter(
-          (item) => item.kitchenId === kitchen.id,
-        );
-        const otherTicket = aggregate.tickets.find(
-          (candidate) => candidate.kitchenId !== kitchen.id,
-        );
-        const otherItems = aggregate.items.filter(
-          (item) => item.kitchenId !== kitchen.id,
-        );
-
-        return [
-          (() => {
-            const syncException = context.latestExceptionByOrderId.get(
-              aggregate.order.id,
-            );
-            const syncPresentation = syncException
-              ? toSyncExceptionPresentation(syncException)
-              : null;
-            const localCancellation = toLocalCancellationPresentation(
-              aggregate.order,
-              context.kitchens,
-            );
-            const providerState = context.syncRepository
-              ? context.syncRepository.getProviderOrder({
-                  provider: "anota_ai",
-                  externalOrderId: aggregate.order.externalId,
-                })
-              : undefined;
-            const itemStatuses = buildItemExternalStatuses(
-              syncException,
-              aggregate,
-            );
-            const ticketStatusesByKitchenId = buildOperationalTicketStatuses(
-              aggregate,
-              itemStatuses,
-              syncException,
-              providerState?.providerStatus,
-            );
-            const ticketStatus =
-              ticketStatusesByKitchenId.get(kitchen.id) ??
-              projectProviderStatusToTicketStatus(
-                deriveOperationalTicketStatus(
-                  aggregate.order,
-                  ticket,
-                  ticketItems,
-                  itemStatuses,
-                  syncException,
-                ),
-                providerState?.providerStatus,
-                ticket.providerReadyAt,
-              );
-            const orderStatus = deriveOrderStatus(
-              aggregate.tickets.map((candidate) => ({
-                ...candidate,
-                status:
-                    ticketStatusesByKitchenId.get(candidate.kitchenId) ??
-                    projectProviderStatusToTicketStatus(
-                      deriveOperationalTicketStatus(
-                        aggregate.order,
-                        candidate,
-                        aggregate.items.filter(
-                          (item) => item.kitchenId === candidate.kitchenId,
-                        ),
-                        itemStatuses,
-                        syncException,
-                      ),
-                      providerState?.providerStatus,
-                      candidate.providerReadyAt,
-                    ),
-              })),
-            );
-
-            return {
-              orderId: aggregate.order.id,
-              ticketId: ticket.id,
-              kitchenId: kitchen.id,
-              kitchenName: kitchen.name,
-              reference: aggregate.order.reference,
-              customerName: aggregate.order.customerName,
-              waiterName: aggregate.order.waiterName,
-              ticketStatus,
-              ticketStatusLabel: TICKET_STATUS_LABELS[ticketStatus],
-              orderStatus,
-              orderStatusLabel: ORDER_STATUS_LABELS[orderStatus],
-              ageLabel: formatAgeLabel(aggregate.order.createdAt),
-              currentItems: toOrderItemPresentation(ticketItems, itemStatuses),
-              localCancellation,
-              otherKitchenStatus: otherTicket
-                ? TICKET_STATUS_LABELS[
-                    ticketStatusesByKitchenId.get(otherTicket.kitchenId) ??
-                      projectProviderStatusToTicketStatus(
-                        deriveOperationalTicketStatus(
-                          aggregate.order,
-                          otherTicket,
-                          otherItems,
-                          itemStatuses,
-                          syncException,
-                        ),
-                        providerState?.providerStatus,
-                        otherTicket.providerReadyAt,
-                      )
-                  ]
-                : null,
-              otherKitchenName: otherTicket
-                ? context.kitchens.find(
-                    (candidate) => candidate.id === otherTicket.kitchenId,
-                  )?.name ?? null
-                : null,
-              hasOpenSyncException: Boolean(syncPresentation),
-              syncExceptionId: syncPresentation?.id ?? null,
-              syncExceptionKind: syncPresentation?.kind ?? null,
-              syncExceptionLabel: syncPresentation?.label ?? null,
-              syncExceptionStatus: syncPresentation?.status ?? null,
-              syncExceptionStatusLabel: syncPresentation?.statusLabel ?? null,
-            };
-          })(),
-        ];
-      });
+    const cards = cardsByKitchenId.get(kitchen.id) ?? [];
 
     return {
       id: kitchen.id,
@@ -1407,9 +1427,12 @@ export function getOrderDetailData(
   }
 
   const focusKitchen = kitchens.find((kitchen) => kitchen.id === focusKitchenId);
-  const focusItems = aggregate.items.filter(
-    (item) => item.kitchenId === focusKitchenId,
+  const kitchenById = new Map(
+    kitchens.map((kitchen) => [kitchen.id, kitchen] as const),
   );
+  const itemsByKitchenId = groupItemsByKitchenId(aggregate.items);
+  const ticketByKitchenId = groupTicketsByKitchenId(aggregate.tickets);
+  const focusItems = itemsByKitchenId.get(focusKitchenId) ?? [];
   const otherTickets = aggregate.tickets.filter(
     (ticket) => ticket.kitchenId !== focusKitchenId,
   );
@@ -1460,20 +1483,16 @@ export function getOrderDetailData(
     );
   const focusStatus =
     resolveTicketStatus(
-      aggregate.tickets.find((ticket) => ticket.kitchenId === focusKitchenId),
+      ticketByKitchenId.get(focusKitchenId),
       focusItems,
     );
   const otherKitchens = otherTickets.map((ticket) => {
-    const kitchenItems = aggregate.items.filter(
-      (item) => item.kitchenId === ticket.kitchenId,
-    );
+    const kitchenItems = itemsByKitchenId.get(ticket.kitchenId) ?? [];
     const ticketStatus = resolveTicketStatus(ticket, kitchenItems);
 
     return {
       id: ticket.kitchenId,
-      name:
-        kitchens.find((kitchen) => kitchen.id === ticket.kitchenId)?.name ??
-        ticket.kitchenId,
+      name: kitchenById.get(ticket.kitchenId)?.name ?? ticket.kitchenId,
       statusKey: ticketStatus,
       status: TICKET_STATUS_LABELS[ticketStatus],
       items: toOrderItemPresentation(kitchenItems, itemStatuses),
@@ -1488,7 +1507,7 @@ export function getOrderDetailData(
           deriveOperationalTicketStatus(
             aggregate.order,
             ticket,
-            aggregate.items.filter((item) => item.kitchenId === ticket.kitchenId),
+            itemsByKitchenId.get(ticket.kitchenId) ?? [],
             itemStatuses,
             syncException,
           ),

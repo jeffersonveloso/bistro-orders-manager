@@ -164,19 +164,19 @@ Estimativa:
 
 ## Fase 3 - Reescrever agregacao operacional
 
-Status: `[ ] Pendente`
+Status: `[x] Concluida`
 
 Objetivo: parar de recalcular o mundo inteiro a cada leitura.
 
 Mudancas:
 
-- `[ ]` Trocar `listOrderAggregates()` por montagem indexada em memoria com `Map`
-- `[ ]` Agrupar `tickets` e `items` por `orderId` em uma unica passada
-- `[ ]` Criar mapa auxiliar por `orderId`
-- `[ ]` Criar mapa auxiliar por `kitchenId`
-- `[ ]` Criar mapa auxiliar por `externalOrderId`
-- `[ ]` Reduzir `find/filter` repetidos em `getDashboardData()`
-- `[ ]` Reduzir `find/filter` repetidos em `buildSalonSummary()`
+- `[x]` Trocar `listOrderAggregates()` por montagem indexada em memoria com `Map`
+- `[x]` Agrupar `tickets` e `items` por `orderId` em uma unica passada
+- `[x]` Criar mapa auxiliar por `orderId`
+- `[x]` Criar mapa auxiliar por `kitchenId`
+- `[x]` Criar mapa auxiliar por `externalOrderId`
+- `[x]` Reduzir `find/filter` repetidos em `getDashboardData()`
+- `[x]` Reduzir `find/filter` repetidos em `buildSalonSummary()`
 
 Resultado esperado:
 
