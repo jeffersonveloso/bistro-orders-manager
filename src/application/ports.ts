@@ -5,6 +5,7 @@ import type {
   KitchenId,
   MenuItemKitchenMapping,
   OrderAggregate,
+  OrderStatus,
   RawProviderOrderInput,
 } from "@/src/domain/production";
 import type {
@@ -111,6 +112,20 @@ export interface ArchiveCompletedOrdersResult {
   archivedOrderIds: string[];
 }
 
+export interface OperationalOrderViewRecord {
+  orderId: string;
+  externalOrderId: string;
+  reference: string;
+  customerName: string | null;
+  waiterName: string | null;
+  createdAt: string;
+  updatedAt: string;
+  orderStatus: OrderStatus;
+  hasOpenSyncException: boolean;
+  primaryKitchenId: string | null;
+  payloadJson: string;
+}
+
 export interface ProductionRepository {
   listKitchens(): Kitchen[];
   listKitchenMappings(): MenuItemKitchenMapping[];
@@ -121,6 +136,7 @@ export interface ProductionRepository {
   listOperationalOrderAggregates?(
     scope: OperationalOrderAggregateScope,
   ): OrderAggregate[];
+  listOperationalOrderViews?(): OperationalOrderViewRecord[];
   getOrderAggregate(orderId: string): OrderAggregate | undefined;
   archiveCompletedOrders?(
     input: ArchiveCompletedOrdersInput,

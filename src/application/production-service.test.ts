@@ -5,7 +5,10 @@ import {
   getOrderDetailData,
   getSalonData,
 } from "@/src/application/production-service";
-import type { ProductionRepository } from "@/src/application/ports";
+import type {
+  OperationalOrderViewRecord,
+  ProductionRepository,
+} from "@/src/application/ports";
 import type { OrderAggregate } from "@/src/domain/production";
 import type {
   ProviderOrderState,
@@ -221,6 +224,162 @@ describe("production demo scenarios", () => {
       );
       expect("kitchens" in salonData).toBe(false);
       expect("syncAlerts" in salonData).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads dashboard and salão contracts from the materialized operational view when available", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-05-13T14:00:00.000Z"));
+
+    const operationalView: OperationalOrderViewRecord = {
+      orderId: "order_view",
+      externalOrderId: "view",
+      reference: "Pedido View",
+      customerName: "Mesa 9",
+      waiterName: "Camila",
+      createdAt: "2026-05-13T12:00:00.000Z",
+      updatedAt: "2026-05-13T12:05:00.000Z",
+      orderStatus: "in_progress",
+      hasOpenSyncException: true,
+      primaryKitchenId: "kitchen-1",
+      payloadJson: JSON.stringify({
+        boardCards: [
+          {
+            orderId: "order_view",
+            ticketId: "order_view__kitchen-1",
+            kitchenId: "kitchen-1",
+            kitchenName: "Kitchen 1",
+            reference: "Pedido View",
+            customerName: "Mesa 9",
+            waiterName: "Camila",
+            ticketStatus: "in_preparation",
+            ticketStatusLabel: "Em preparo",
+            orderStatus: "in_progress",
+            orderStatusLabel: "Em andamento",
+            ageLabel: "5 min",
+            currentItems: [],
+            otherKitchenStatus: "Novo",
+            otherKitchenName: "Kitchen 2",
+            localCancellation: null,
+            hasOpenSyncException: true,
+            syncExceptionId: "exception-view",
+            syncExceptionKind: "changed_externally",
+            syncExceptionLabel: "Mudança externa",
+            syncExceptionStatus: "open",
+            syncExceptionStatusLabel: "Ação pendente",
+          },
+        ],
+        salonSummary: {
+          orderId: "order_view",
+          reference: "Pedido View",
+          customerName: "Mesa 9",
+          waiterName: "Camila",
+          orderStatus: "Em andamento",
+          hasOpenSyncException: true,
+          syncExceptionLabel: "Mudança externa",
+          syncException: {
+            id: "exception-view",
+            kind: "changed_externally",
+            status: "open",
+            label: "Mudança externa",
+            statusLabel: "Ação pendente",
+            summary: "Pedido View divergiu externamente",
+            detail: "Alteração detectada.",
+            orderId: "order_view",
+            externalOrderId: "view",
+            detectedAt: "2026-05-13T12:01:00.000Z",
+            lastSeenAt: "2026-05-13T12:02:00.000Z",
+            acknowledgedAt: null,
+            acknowledgedVia: null,
+            resolvedAt: null,
+            resolvedVia: null,
+            resolutionNote: null,
+          },
+          ticketBreakdown: [
+            {
+              kitchenName: "Kitchen 1",
+              statusLabel: "Em preparo",
+            },
+          ],
+        },
+      }),
+    };
+    const repository: ProductionRepository = {
+      listKitchens() {
+        return [
+          { id: "kitchen-1", name: "Kitchen 1", description: "Cold line" },
+          { id: "kitchen-2", name: "Kitchen 2", description: "Hot line" },
+        ];
+      },
+      listKitchenMappings() {
+        return [];
+      },
+      listImportedExternalOrderIds() {
+        return [];
+      },
+      saveImportedOrder() {},
+      replaceImportedOrder() {},
+      listOrderAggregates() {
+        throw new Error("aggregate path should not be used");
+      },
+      listOperationalOrderViews() {
+        return [operationalView];
+      },
+      getOrderAggregate() {
+        return undefined;
+      },
+      updateItemStatus() {
+        throw new Error("not implemented");
+      },
+      cancelOrderLocally() {
+        throw new Error("not implemented");
+      },
+      startKitchenTicket() {
+        throw new Error("not implemented");
+      },
+      completeKitchenTicket() {
+        throw new Error("not implemented");
+      },
+      listUnresolvedSyncExceptions() {
+        return [createSyncException({ orderId: "order_view", externalOrderId: "view" })];
+      },
+      listUnresolvedSyncExceptionsByOrderIds() {
+        return [createSyncException({ orderId: "order_view", externalOrderId: "view" })];
+      },
+      getUnresolvedSyncExceptionForOrder() {
+        return createSyncException({ orderId: "order_view", externalOrderId: "view" });
+      },
+      listSyncExceptionsForOrder() {
+        return [createSyncException({ orderId: "order_view", externalOrderId: "view" })];
+      },
+      getProviderOrder() {
+        return undefined;
+      },
+    };
+
+    try {
+      const dashboard = getDashboardData(repository);
+      const salon = getSalonData(repository);
+
+      expect(dashboard.kitchens[0]?.columns[1]?.tickets[0]).toEqual(
+        expect.objectContaining({
+          orderId: "order_view",
+          ticketStatus: "in_preparation",
+        }),
+      );
+      expect(dashboard.salonSummary).toEqual([
+        expect.objectContaining({
+          orderId: "order_view",
+        }),
+      ]);
+      expect(dashboard.openSyncExceptions).toBe(1);
+      expect(salon.summary).toEqual([
+        expect.objectContaining({
+          orderId: "order_view",
+        }),
+      ]);
     } finally {
       vi.useRealTimers();
     }

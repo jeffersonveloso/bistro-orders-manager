@@ -1,4 +1,5 @@
 import type {
+  OperationalOrderViewRecord,
   ProductionRepository,
   ProviderSyncRepository,
 } from "@/src/application/ports";
@@ -265,6 +266,11 @@ export interface OrderDetailData {
   syncTrail: SyncTrailEntry[];
 }
 
+interface OperationalOrderViewPayload {
+  boardCards: BoardTicketCard[];
+  salonSummary: SalonSummaryOrder;
+}
+
 function formatAgeLabel(createdAt: string) {
   const diffInMinutes = Math.max(
     0,
@@ -288,6 +294,14 @@ function hasSyncReadSupport(
     "getUnresolvedSyncExceptionForOrder" in repository &&
     "listSyncExceptionsForOrder" in repository
   );
+}
+
+function hasOperationalOrderViewsSupport(
+  repository: ProductionRepository,
+): repository is ProductionRepository & {
+  listOperationalOrderViews(): OperationalOrderViewRecord[];
+} {
+  return "listOperationalOrderViews" in repository;
 }
 
 interface ProductionReadContext {
@@ -1089,6 +1103,34 @@ function loadScopedOrderAggregates(
   return repository.listOrderAggregates();
 }
 
+function isTerminalOrderStatus(status: OrderStatus) {
+  return status === "ready_to_serve" || status === "canceled";
+}
+
+function loadOperationalOrderViews(repository: ProductionRepository) {
+  if (!hasOperationalOrderViewsSupport(repository)) {
+    return null;
+  }
+
+  const operationalDayStartAt = getOperationalDayStartIso();
+
+  return repository
+    .listOperationalOrderViews()
+    .filter(
+      (view) =>
+        view.updatedAt >= operationalDayStartAt ||
+        !isTerminalOrderStatus(view.orderStatus),
+    )
+    .map((view) => ({
+      ...view,
+      payload: parseOperationalOrderViewPayload(view.payloadJson),
+    }));
+}
+
+function parseOperationalOrderViewPayload(payloadJson: string) {
+  return JSON.parse(payloadJson) as OperationalOrderViewPayload;
+}
+
 function createAggregateReadSnapshot({
   aggregate,
   kitchens,
@@ -1230,6 +1272,25 @@ function getOperationalUnresolvedExceptions(context: ProductionReadContext) {
   });
 }
 
+function getOperationalUnresolvedExceptionsForViews(
+  repository: ProductionRepository,
+  orderViews: Array<{ orderId: string }>,
+) {
+  if (!hasSyncReadSupport(repository)) {
+    return [];
+  }
+
+  const visibleOrderIds = new Set(orderViews.map((view) => view.orderId));
+
+  return repository.listUnresolvedSyncExceptions().filter((exception) => {
+    if (!exception.orderId) {
+      return true;
+    }
+
+    return visibleOrderIds.has(exception.orderId);
+  });
+}
+
 function buildDashboardMetrics(
   salonSummary: SalonSummaryOrder[],
 ): DashboardMetrics {
@@ -1277,7 +1338,114 @@ function buildSyncAlerts(context: ProductionReadContext): SyncAlert[] {
   });
 }
 
+function buildSyncAlertsFromOrderViews(
+  repository: ProductionRepository,
+  orderViews: Array<
+    OperationalOrderViewRecord & {
+      payload: OperationalOrderViewPayload;
+    }
+  >,
+  unresolvedExceptions: SyncExceptionRecord[],
+) {
+  const orderViewById = new Map(
+    orderViews.map((view) => [view.orderId, view] as const),
+  );
+
+  return unresolvedExceptions.map<SyncAlert>((exception) => {
+    const presentation = toSyncExceptionPresentation(exception);
+    const orderView = exception.orderId
+      ? orderViewById.get(exception.orderId)
+      : undefined;
+
+    return {
+      id: exception.id,
+      kind: presentation.kind,
+      label: presentation.label,
+      statusLabel: presentation.statusLabel,
+      summary: presentation.summary,
+      detail: presentation.detail,
+      status: presentation.status,
+      orderId: exception.orderId,
+      externalOrderId: exception.externalOrderId,
+      reference:
+        orderView?.reference ??
+        (exception.externalOrderId
+          ? `Pedido externo ${exception.externalOrderId}`
+          : "Pedido externo sem vínculo"),
+      customerName: orderView?.customerName ?? null,
+      waiterName: orderView?.waiterName ?? null,
+      focusKitchenId: orderView?.primaryKitchenId ?? null,
+      detectedAt: exception.detectedAt,
+      lastSeenAt: exception.lastSeenAt,
+    };
+  });
+}
+
 export function getDashboardData(repository: ProductionRepository): DashboardData {
+  const orderViews = loadOperationalOrderViews(repository);
+
+  if (orderViews) {
+    const kitchens = repository.listKitchens();
+    const columnStatuses = ["new", "in_preparation", "ready", "canceled"] as const;
+    const currentOperationalDayKey = getOperationalDayKey(new Date());
+    const cardsByKitchenId = new Map<KitchenId, BoardTicketCard[]>();
+
+    for (const kitchen of kitchens) {
+      cardsByKitchenId.set(kitchen.id, []);
+    }
+
+    for (const view of orderViews) {
+      for (const card of view.payload.boardCards) {
+        cardsByKitchenId.get(card.kitchenId)?.push(card);
+      }
+    }
+
+    const kitchenBoards = kitchens.map((kitchen) => {
+      const cards = cardsByKitchenId.get(kitchen.id) ?? [];
+
+      return {
+        id: kitchen.id,
+        name: kitchen.name,
+        description: kitchen.description,
+        columns: columnStatuses.map((status) => {
+          const tickets = cards.filter(
+            (card) =>
+              card.ticketStatus === status &&
+              (status !== "ready" ||
+                getOperationalDayKey(
+                  orderViews.find((view) => view.orderId === card.orderId)?.createdAt ??
+                    "",
+                ) === currentOperationalDayKey),
+          );
+
+          return {
+            status,
+            label: TICKET_STATUS_LABELS[status],
+            tickets: status === "ready" ? tickets.slice().reverse() : tickets,
+          };
+        }),
+      };
+    });
+    const salonSummary = orderViews.map((view) => view.payload.salonSummary);
+    const unresolvedExceptions = getOperationalUnresolvedExceptionsForViews(
+      repository,
+      orderViews,
+    );
+
+    return {
+      kitchens: kitchenBoards,
+      openSyncExceptions: unresolvedExceptions.length,
+      syncAlerts: buildSyncAlertsFromOrderViews(
+        repository,
+        orderViews,
+        unresolvedExceptions,
+      ),
+      salonSummary,
+      metrics: buildDashboardMetrics(salonSummary),
+      generatedAt: new Date().toISOString(),
+    };
+  }
+
   const context = buildProductionReadContext(repository, "operational");
   const columnStatuses = ["new", "in_preparation", "ready", "canceled"] as const;
   const currentOperationalDayKey = getOperationalDayKey(new Date());
@@ -1389,6 +1557,30 @@ export function getDashboardData(repository: ProductionRepository): DashboardDat
 }
 
 export function getSalonData(repository: ProductionRepository): SalonData {
+  const orderViews = loadOperationalOrderViews(repository);
+
+  if (orderViews) {
+    const currentOperationalDayKey = getOperationalDayKey(new Date());
+    const summary = orderViews
+      .filter(
+        (view) => getOperationalDayKey(view.createdAt) === currentOperationalDayKey,
+      )
+      .slice()
+      .reverse()
+      .map((view) => view.payload.salonSummary);
+    const unresolvedExceptions = getOperationalUnresolvedExceptionsForViews(
+      repository,
+      orderViews,
+    );
+
+    return {
+      summary,
+      metrics: buildDashboardMetrics(summary),
+      openSyncExceptions: unresolvedExceptions.length,
+      generatedAt: new Date().toISOString(),
+    };
+  }
+
   const context = buildProductionReadContext(repository, "operational");
   const summary = buildSalonSummary(context, {
     scope: "current_day",

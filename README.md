@@ -179,6 +179,7 @@ Runtime SQLite notes:
 - companion `-wal` and `-shm` files are expected beside the main SQLite file during operation
 - database growth review should consider the main `.sqlite` file together with `.sqlite-wal`
 - completed historical orders can be soft-archived through `POST /api/internal/maintenance/archive-orders`; archived orders leave aggregate list reads but remain addressable by direct `orderId`
+- board and salão reads can consume the materialized `operational_order_views` projection instead of rebuilding the operational read model from raw aggregates on every request
 
 On startup it will:
 

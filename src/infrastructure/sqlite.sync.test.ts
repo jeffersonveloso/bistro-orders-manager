@@ -462,6 +462,66 @@ describe("sqlite sync repository", () => {
     }
   });
 
+  it("keeps the materialized operational views in sync with item and exception mutations", () => {
+    const context = createProductionTestContext({
+      importProviderOrders: true,
+    });
+    const orderId = "order_anota-101";
+
+    try {
+      const before = context.repository
+        .listOperationalOrderViews?.()
+        .find((view) => view.orderId === orderId);
+
+      expect(before).toEqual(
+        expect.objectContaining({
+          orderStatus: "new",
+          hasOpenSyncException: false,
+        }),
+      );
+
+      context.repository.updateItemStatus(orderId, "order_anota-101__101-1", "ready");
+      context.repository.openOrRefreshException({
+        provider: "anota_ai",
+        kind: "changed_externally",
+        orderId,
+        externalOrderId: "anota-101",
+        summary: "Pedido Pedido 101 divergiu externamente após a importação",
+        details: {
+          diffs: [{ type: "quantity_changed", externalItemId: "101-1" }],
+        },
+      });
+
+      const after = context.repository
+        .listOperationalOrderViews?.()
+        .find((view) => view.orderId === orderId);
+      const payload = after ? JSON.parse(after.payloadJson) : null;
+
+      expect(after).toEqual(
+        expect.objectContaining({
+          orderStatus: "in_progress",
+          hasOpenSyncException: true,
+        }),
+      );
+      expect(payload?.boardCards[0]).toEqual(
+        expect.objectContaining({
+          orderId,
+          hasOpenSyncException: true,
+          ticketStatus: "in_preparation",
+        }),
+      );
+      expect(payload?.salonSummary).toEqual(
+        expect.objectContaining({
+          orderId,
+          hasOpenSyncException: true,
+          orderStatus: "Em andamento",
+        }),
+      );
+    } finally {
+      context.close();
+    }
+  });
+
   it("archives completed historical orders without hiding direct detail lookups", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-05-13T14:00:00.000Z"));

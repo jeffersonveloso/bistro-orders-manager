@@ -5,6 +5,7 @@ import path from "node:path";
 import BetterSqlite3 from "better-sqlite3";
 
 import type {
+  OperationalOrderViewRecord,
   OperationalOrderAggregateScope,
   OrderProviderPort,
   ProductionRepository,
@@ -14,6 +15,11 @@ import type { AreaAccessRepository } from "@/src/application/area-access-service
 import type { CatalogMappingRepository } from "@/src/application/catalog-mapping-service";
 import type { KitchenManagementRepository } from "@/src/application/kitchen-management-service";
 import { syncOrders } from "@/src/application/order-sync-service";
+import {
+  getDashboardData,
+  type BoardTicketCard,
+  type SalonSummaryOrder,
+} from "@/src/application/production-service";
 import {
   type Kitchen,
   type KitchenId,
@@ -73,6 +79,16 @@ export interface ProviderEventRow {
   syncRunId: string | null;
   errorCode: string | null;
   errorMessage: string | null;
+}
+
+interface OperationalOrderViewPayload {
+  boardCards: BoardTicketCard[];
+  salonSummary: SalonSummaryOrder;
+}
+
+interface OperationalOrderViewRow
+  extends Omit<OperationalOrderViewRecord, "hasOpenSyncException"> {
+  hasOpenSyncException: number;
 }
 
 export interface SyncRunRow {
@@ -285,6 +301,20 @@ function migrate(db: SqliteDatabase) {
       UNIQUE(order_id, external_item_id)
     );
 
+    CREATE TABLE IF NOT EXISTS operational_order_views (
+      order_id TEXT PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+      external_order_id TEXT NOT NULL,
+      reference TEXT NOT NULL,
+      customer_name TEXT,
+      waiter_name TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      order_status TEXT NOT NULL CHECK(order_status IN ('new', 'in_progress', 'partially_ready', 'ready_to_serve', 'canceled')),
+      has_open_sync_exception INTEGER NOT NULL CHECK(has_open_sync_exception IN (0, 1)),
+      primary_kitchen_id TEXT,
+      payload_json TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS sync_runs (
       id TEXT PRIMARY KEY,
       provider TEXT NOT NULL,
@@ -388,6 +418,10 @@ function migrate(db: SqliteDatabase) {
       ON order_items(order_id, status);
     CREATE INDEX IF NOT EXISTS idx_order_items_kitchen_status_updated
       ON order_items(kitchen_id, status, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_operational_order_views_created_at
+      ON operational_order_views(created_at ASC, order_id ASC);
+    CREATE INDEX IF NOT EXISTS idx_operational_order_views_status_created
+      ON operational_order_views(order_status, created_at ASC);
   `);
 
   ensureProviderMappingColumns(db);
@@ -1784,6 +1818,38 @@ function loadAggregateRowsForOrder(db: SqliteDatabase, orderId: string) {
   };
 }
 
+function loadOperationalOrderViewRows(db: SqliteDatabase) {
+  return db
+    .prepare(
+      `
+        SELECT
+          order_id as orderId,
+          external_order_id as externalOrderId,
+          reference,
+          customer_name as customerName,
+          waiter_name as waiterName,
+          created_at as createdAt,
+          updated_at as updatedAt,
+          order_status as orderStatus,
+          has_open_sync_exception as hasOpenSyncException,
+          primary_kitchen_id as primaryKitchenId,
+          payload_json as payloadJson
+        FROM operational_order_views
+        ORDER BY created_at ASC, order_id ASC
+      `,
+    )
+    .all() as OperationalOrderViewRow[];
+}
+
+function mapOperationalOrderViewRow(
+  row: OperationalOrderViewRow,
+): OperationalOrderViewRecord {
+  return {
+    ...row,
+    hasOpenSyncException: Boolean(row.hasOpenSyncException),
+  };
+}
+
 function groupAggregateRowsByOrderId<
   TRecord extends {
     orderId: string;
@@ -2475,6 +2541,58 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
     }
   });
 
+  const upsertOperationalOrderViewStatement = db.prepare(`
+    INSERT INTO operational_order_views (
+      order_id,
+      external_order_id,
+      reference,
+      customer_name,
+      waiter_name,
+      created_at,
+      updated_at,
+      order_status,
+      has_open_sync_exception,
+      primary_kitchen_id,
+      payload_json
+    )
+    VALUES (
+      @orderId,
+      @externalOrderId,
+      @reference,
+      @customerName,
+      @waiterName,
+      @createdAt,
+      @updatedAt,
+      @orderStatus,
+      @hasOpenSyncException,
+      @primaryKitchenId,
+      @payloadJson
+    )
+    ON CONFLICT(order_id) DO UPDATE SET
+      external_order_id = excluded.external_order_id,
+      reference = excluded.reference,
+      customer_name = excluded.customer_name,
+      waiter_name = excluded.waiter_name,
+      created_at = excluded.created_at,
+      updated_at = excluded.updated_at,
+      order_status = excluded.order_status,
+      has_open_sync_exception = excluded.has_open_sync_exception,
+      primary_kitchen_id = excluded.primary_kitchen_id,
+      payload_json = excluded.payload_json
+  `);
+
+  const deleteOperationalOrderViewStatement = db.prepare(`
+    DELETE FROM operational_order_views
+    WHERE order_id = ?
+  `);
+
+  const selectOrderIdByExternalId = db.prepare(`
+    SELECT id
+    FROM orders
+    WHERE external_id = ?
+    LIMIT 1
+  `);
+
   const touchTicketAndOrder = db.transaction(
     (orderId: string, kitchenId?: KitchenId) => {
       const timestamp = new Date().toISOString();
@@ -2922,7 +3040,175 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
     return row?.id ?? getDefaultOperationalKitchenByReference(reference)?.id ?? reference;
   }
 
-  return {
+  function resolveOrderIdByExternalId(externalOrderId: string | null | undefined) {
+    if (!externalOrderId) {
+      return undefined;
+    }
+
+    const row = selectOrderIdByExternalId.get(externalOrderId) as
+      | { id: string }
+      | undefined;
+
+    return row?.id;
+  }
+
+  function createSingleOrderReadRepository(aggregate: OrderAggregate) {
+    const kitchens = db
+      .prepare(
+        `
+          SELECT id, slug, name, description
+          FROM kitchens
+          WHERE activation_status = 'active'
+          ORDER BY name ASC
+        `,
+      )
+      .all() as Kitchen[];
+    const unresolvedExceptionRow = selectUnresolvedExceptionForOrder.get(
+      aggregate.order.id,
+    ) as SyncExceptionRow | undefined;
+    const unresolvedException = unresolvedExceptionRow
+      ? mapSyncExceptionRow(unresolvedExceptionRow)
+      : undefined;
+    const exceptionHistory = (selectSyncExceptionsForOrder.all(
+      aggregate.order.id,
+    ) as SyncExceptionRow[]).map(mapSyncExceptionRow);
+    const providerStateRow = selectProviderOrderByReference.get({
+      provider: "anota_ai",
+      externalOrderId: aggregate.order.externalId,
+    }) as ProviderOrderRow | undefined;
+    const providerState = providerStateRow
+      ? mapProviderOrderRow(providerStateRow)
+      : undefined;
+
+    return {
+      listKitchens() {
+        return kitchens;
+      },
+      listKitchenMappings() {
+        return [];
+      },
+      listImportedExternalOrderIds() {
+        return [];
+      },
+      saveImportedOrder() {
+        throw new Error("not implemented");
+      },
+      replaceImportedOrder() {
+        throw new Error("not implemented");
+      },
+      listOrderAggregates() {
+        return [aggregate];
+      },
+      listOperationalOrderAggregates() {
+        return [aggregate];
+      },
+      getOrderAggregate(requestedOrderId: string) {
+        return requestedOrderId === aggregate.order.id ? aggregate : undefined;
+      },
+      updateItemStatus() {
+        throw new Error("not implemented");
+      },
+      cancelOrderLocally() {
+        throw new Error("not implemented");
+      },
+      startKitchenTicket() {
+        throw new Error("not implemented");
+      },
+      completeKitchenTicket() {
+        throw new Error("not implemented");
+      },
+      getProviderOrder() {
+        return providerState;
+      },
+      getUnresolvedSyncExceptionForOrder(requestedOrderId: string) {
+        return requestedOrderId === aggregate.order.id
+          ? unresolvedException
+          : undefined;
+      },
+      listSyncExceptionsForOrder(requestedOrderId: string) {
+        return requestedOrderId === aggregate.order.id ? exceptionHistory : [];
+      },
+      listUnresolvedSyncExceptions() {
+        return unresolvedException ? [unresolvedException] : [];
+      },
+      listUnresolvedSyncExceptionsByOrderIds(orderIds: string[]) {
+        return unresolvedException && orderIds.includes(aggregate.order.id)
+          ? [unresolvedException]
+          : [];
+      },
+    } satisfies ProductionRepository &
+      Pick<
+        ProviderSyncRepository,
+        | "getProviderOrder"
+        | "getUnresolvedSyncExceptionForOrder"
+        | "listSyncExceptionsForOrder"
+        | "listUnresolvedSyncExceptions"
+        | "listUnresolvedSyncExceptionsByOrderIds"
+      >;
+  }
+
+  function buildOperationalOrderViewRecord(orderId: string) {
+    const rows = loadAggregateRowsForOrder(db, orderId);
+
+    if (!rows || rows.order.archivedAt) {
+      return undefined;
+    }
+
+    const aggregate: OrderAggregate = {
+      order: rows.order,
+      tickets: rows.tickets,
+      items: rows.items,
+    };
+    const scopedRepository = createSingleOrderReadRepository(aggregate);
+    const dashboard = getDashboardData(scopedRepository);
+    const boardCards = dashboard.kitchens.flatMap((kitchen) =>
+      kitchen.columns.flatMap((column) => column.tickets),
+    );
+    const salonSummary = dashboard.salonSummary[0];
+
+    if (!salonSummary) {
+      return undefined;
+    }
+
+    const primaryCard = boardCards[0] ?? null;
+    const payload = {
+      boardCards,
+      salonSummary,
+    } satisfies OperationalOrderViewPayload;
+
+    return {
+      orderId: aggregate.order.id,
+      externalOrderId: aggregate.order.externalId,
+      reference: aggregate.order.reference,
+      customerName: aggregate.order.customerName,
+      waiterName: aggregate.order.waiterName,
+      createdAt: aggregate.order.createdAt,
+      updatedAt: aggregate.order.updatedAt,
+      orderStatus: primaryCard?.orderStatus ?? "new",
+      hasOpenSyncException: primaryCard?.hasOpenSyncException ? 1 : 0,
+      primaryKitchenId:
+        primaryCard?.kitchenId ?? aggregate.tickets[0]?.kitchenId ?? null,
+      payloadJson: serializeJson(payload),
+    };
+  }
+
+  function refreshOperationalOrderView(orderId: string) {
+    const record = buildOperationalOrderViewRecord(orderId);
+
+    if (!record) {
+      deleteOperationalOrderViewStatement.run(orderId);
+      return;
+    }
+
+    upsertOperationalOrderViewStatement.run(record);
+  }
+
+  function refreshOperationalOrderViews(orderIds: string[]) {
+    for (const orderId of [...new Set(orderIds)]) {
+      refreshOperationalOrderView(orderId);
+    }
+  }
+  const repositoryApi: SqliteProductionRepository = {
     listKitchens() {
       return (
         db
@@ -3061,9 +3347,11 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
     },
     saveImportedOrder(order) {
       persistImportedOrder(order);
+      refreshOperationalOrderView(order.order.id);
     },
     replaceImportedOrder(order) {
       replaceImportedOrder(order);
+      refreshOperationalOrderView(order.order.id);
     },
     listOrderAggregates() {
       const { orders, tickets, items } = loadAggregateRows(db);
@@ -3089,6 +3377,9 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
         tickets: ticketsByOrderId.get(order.id) ?? [],
         items: itemsByOrderId.get(order.id) ?? [],
       }));
+    },
+    listOperationalOrderViews() {
+      return loadOperationalOrderViewRows(db).map(mapOperationalOrderViewRow);
     },
     getOrderAggregate(orderId: string) {
       const rows = loadAggregateRowsForOrder(db, orderId);
@@ -3132,6 +3423,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
         throw new Error(`Order "${orderId}" not found`);
       }
 
+      refreshOperationalOrderView(orderId);
       return this.getOrderAggregate(orderId)!;
     },
     updateItemStatus(orderId, itemId, status) {
@@ -3204,6 +3496,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
       }
 
       touchTicketAndOrder(orderId, kitchenId?.kitchenId);
+      refreshOperationalOrderView(orderId);
       return this.getOrderAggregate(orderId)!;
     },
     startKitchenTicket(orderId, kitchenId) {
@@ -3221,6 +3514,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
       ).run(timestamp, timestamp, orderId, resolvedKitchenId);
 
       touchTicketAndOrder(orderId, resolvedKitchenId);
+      refreshOperationalOrderView(orderId);
       return this.getOrderAggregate(orderId)!;
     },
     completeKitchenTicket(orderId, kitchenId) {
@@ -3245,6 +3539,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
       ).run(timestamp, orderId, resolvedKitchenId);
 
       touchTicketAndOrder(orderId, resolvedKitchenId);
+      refreshOperationalOrderView(orderId);
       return this.getOrderAggregate(orderId)!;
     },
     archiveCompletedOrders(input) {
@@ -3286,6 +3581,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
             WHERE id IN (${placeholders})
           `,
         ).run(archivedAt, ...eligibleOrderIds);
+        refreshOperationalOrderViews(eligibleOrderIds);
       }
 
       return {
@@ -3393,6 +3689,14 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
         lastAppliedAt: state.lastAppliedAt,
         importedOrderId: state.importedOrderId,
       });
+
+      const orderId =
+        state.importedOrderId ??
+        resolveOrderIdByExternalId(state.externalOrderId);
+
+      if (orderId) {
+        refreshOperationalOrderView(orderId);
+      }
     },
     openOrRefreshException(input) {
       const existingRow = selectMatchingUnresolvedException.get({
@@ -3413,9 +3717,15 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
           lastSeenAt,
         });
 
-        return mapSyncExceptionRow(
+        const record = mapSyncExceptionRow(
           selectSyncExceptionById.get(existingRow.id) as SyncExceptionRow,
         );
+
+        if (record.orderId) {
+          refreshOperationalOrderView(record.orderId);
+        }
+
+        return record;
       }
 
       const rowId = crypto.randomUUID();
@@ -3432,9 +3742,15 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
         lastSeenAt,
       });
 
-      return mapSyncExceptionRow(
+      const record = mapSyncExceptionRow(
         selectSyncExceptionById.get(rowId) as SyncExceptionRow,
       );
+
+      if (record.orderId) {
+        refreshOperationalOrderView(record.orderId);
+      }
+
+      return record;
     },
     acknowledgeException(input) {
       const existing = selectSyncExceptionById.get(
@@ -3458,6 +3774,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
         acknowledgedVia: input.acknowledgedVia,
         resolutionNote: input.resolutionNote ?? null,
       });
+      refreshOperationalOrderView(input.orderId);
     },
     resolveException(input) {
       resolveSyncExceptionStatement.run({
@@ -3469,6 +3786,14 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
         resolvedVia: input.resolvedVia,
         resolutionNote: input.resolutionNote ?? null,
       });
+
+      const orderId =
+        input.orderId ??
+        resolveOrderIdByExternalId(input.externalOrderId ?? null);
+
+      if (orderId) {
+        refreshOperationalOrderView(orderId);
+      }
     },
     listUnresolvedSyncExceptions() {
       return (selectUnresolvedExceptions.all() as SyncExceptionRow[]).map(
@@ -3527,6 +3852,8 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
       return runAtomicWork(work) as T;
     },
   };
+
+  return repositoryApi;
 }
 
 function seedDemoOperationalScenarios(repository: ProductionRepository) {
