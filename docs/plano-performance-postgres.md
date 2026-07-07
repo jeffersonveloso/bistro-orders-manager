@@ -237,24 +237,38 @@ Estimativa:
 
 ## Fase 6 - Reavaliacao com carga
 
-Status: `[ ] Pendente`
+Status: `[x] Concluida`
 
 Objetivo: decidir com evidencia.
 
 Executar novamente os cenarios da Fase 1 e comparar:
 
-- `[ ]` Medir p50 de leitura
-- `[ ]` Medir p95 de leitura
-- `[ ]` Medir p99 de leitura
-- `[ ]` Medir tempo medio de render do board
-- `[ ]` Medir throughput de mutacoes
-- `[ ]` Medir comportamento com multiplos clientes abertos
+- `[x]` Medir p50 de leitura
+- `[x]` Medir p95 de leitura
+- `[x]` Medir p99 de leitura
+- `[x]` Medir tempo medio de render do board
+- `[x]` Medir throughput de mutacoes
+- `[x]` Medir comportamento com multiplos clientes abertos
 
 Saidas possiveis:
 
-- `[ ]` Concluir se SQLite otimizado ficou suficiente para o MVP/piloto
-- `[ ]` Concluir se SQLite ainda falha em concorrencia/crescimento
-- `[ ]` Concluir se o problema dominante passou a ser cliente/renderizacao
+- `[x]` Concluir se SQLite otimizado ficou suficiente para o MVP/piloto
+- `[x]` Concluir se SQLite ainda falha em concorrencia/crescimento
+- `[x]` Concluir se o problema dominante passou a ser cliente/renderizacao
+
+Artefatos:
+
+- `[x]` Script reprodutivel em `scripts/benchmark-read-performance.mjs`
+- `[x]` Relatorio salvo em `docs/read-performance-phase-6-report.md`
+- `[x]` Saida bruta salva em `docs/artifacts/read-performance-phase-6.json`
+
+Conclusao da fase:
+
+- SQLite otimizado ficou suficiente para MVP/piloto ate o cenario de `1.000` pedidos seedados, com `p95` do board em `49,3 ms`, board visivel em `213,06 ms` e `p95` concorrente em `184,05 ms`
+- No cenario de `5.000` pedidos seedados, o board subiu para `p95 210,6 ms`, o salao para `p95 160,6 ms` e o cenario com `6` clientes concorrentes subiu para `p95 702,53 ms`
+- O detalhe de pedido permaneceu barato em todos os cenarios, com `p95 0,3 ms`, porque a leitura agora e focada por pedido
+- O gargalo dominante no limite superior voltou a ser `servidor/leitura`, dividido entre leitura de repositorio e montagem do read model, nao apenas renderizacao de cliente
+- Decisao pragmatica: manter SQLite para MVP/piloto controlado, mas nao tratar a stack atual como suficiente para crescimento continuo do historico sem nova rodada de otimizacao ou fase 7
 
 Estimativa:
 

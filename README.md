@@ -300,6 +300,17 @@ npm run build
 npm run test:e2e
 ```
 
+Performance re-evaluation after the SQLite read-path phases:
+
+```bash
+npm run perf:read:phase6
+```
+
+Artifacts:
+
+- JSON output at `docs/artifacts/read-performance-phase-6.json`
+- summarized report at `docs/read-performance-phase-6-report.md`
+
 ## Docker
 
 Build the production image locally:

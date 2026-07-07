@@ -10,6 +10,7 @@
     "test": "vitest",
     "test:run": "vitest run",
     "test:e2e": "npm run build && playwright test",
+    "perf:read:phase6": "node scripts/benchmark-read-performance.mjs",
     "load:seed": "node scripts/seed-load-orders.mjs",
     "load:seed:200": "npm run load:seed -- --count 200",
     "load:seed:1000": "npm run load:seed -- --count 1000",
