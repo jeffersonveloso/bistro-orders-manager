@@ -274,6 +274,35 @@ Estimativa:
 
 - `0,5 dia`
 
+## Etapas Necessarias Antes ou Junto da Fase 7
+
+Status: `[ ] Pendente`
+
+Objetivo: registrar o que ainda precisa ser tratado alem da simples troca de banco.
+
+Escopo adicional recomendado:
+
+- `[ ]` Separar pedidos ativos de historico no hot path operacional
+- `[ ]` Limitar board e salao a uma janela operacional curta ou apenas pedidos abertos
+- `[ ]` Definir estrategia de arquivamento para pedidos concluidos
+- `[ ]` Criar ou materializar um read model operacional proprio para board e salao
+- `[ ]` Atualizar esse read model nas mutacoes locais e nos eventos de sync
+- `[ ]` Revisar o contrato sincrono atual das portas de repositorio para futura conversao a `async`
+- `[ ]` Avaliar se o polling atual deve evoluir para invalidacao push, `SSE` ou `WebSocket`
+
+Motivacao a partir da Fase 6:
+
+- `[x]` O detalhe por pedido ficou barato e nao justifica migracao isolada
+- `[x]` O board e o salao ainda escalam com o historico total
+- `[x]` Em `5.000` pedidos, o custo relevante ficou dividido entre repositorio e montagem do read model
+- `[x]` Portanto, trocar apenas SQLite por Postgres melhora parte do problema, mas nao elimina o custo estrutural de leitura
+
+Decisao pratica:
+
+1. priorizar janela ativa e/ou arquivamento
+2. priorizar read model operacional proprio
+3. migrar para Postgres se a expectativa operacional exigir mais concorrencia, throughput ou crescimento de historico
+
 ## Fase 7 - Migracao para Postgres, se ainda necessaria
 
 Status: `[ ] Pendente`
