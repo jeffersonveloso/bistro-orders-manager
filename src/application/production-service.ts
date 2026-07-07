@@ -23,6 +23,10 @@ import type {
   SyncExceptionRecord,
   SyncExceptionStatus,
 } from "@/src/domain/provider-sync";
+import {
+  getOperationalDayKey,
+  getOperationalDayStartIso,
+} from "@/src/lib/operational-time";
 
 type ProductionReadRepository = ProductionRepository &
   Pick<
@@ -154,13 +158,6 @@ const PROVIDER_STATE_LABELS: Record<string, string> = {
   ready: "pronto",
   under_review: "em análise",
 };
-const operationalTimeZone = "America/Sao_Paulo";
-const operationalDayFormatter = new Intl.DateTimeFormat("en-CA", {
-  day: "2-digit",
-  month: "2-digit",
-  timeZone: operationalTimeZone,
-  year: "numeric",
-});
 
 export interface BoardTicketCard {
   orderId: string;
@@ -281,21 +278,6 @@ function formatAgeLabel(createdAt: string) {
   return `${diffInMinutes} min`;
 }
 
-function getOperationalDayKey(value: string | Date) {
-  const date = value instanceof Date ? value : new Date(value);
-
-  if (Number.isNaN(date.getTime())) {
-    return "";
-  }
-
-  const parts = operationalDayFormatter.formatToParts(date);
-  const year = parts.find((part) => part.type === "year")?.value;
-  const month = parts.find((part) => part.type === "month")?.value;
-  const day = parts.find((part) => part.type === "day")?.value;
-
-  return year && month && day ? `${year}-${month}-${day}` : "";
-}
-
 function hasSyncReadSupport(
   repository: ProductionRepository,
 ): repository is ProductionReadRepository {
@@ -321,6 +303,8 @@ interface ProductionReadContext {
   providerStateByOrderId: Map<string, ProviderOrderState>;
   readSnapshotByOrderId: Map<string, AggregateReadSnapshot>;
 }
+
+type ProductionReadScope = "all" | "operational";
 
 interface AggregateReadSnapshot {
   aggregate: OrderAggregate;
@@ -1010,13 +994,13 @@ function compareQueuePriority(
 
 function buildProductionReadContext(
   repository: ProductionRepository,
+  scope: ProductionReadScope = "all",
 ): ProductionReadContext {
   const kitchens = repository.listKitchens();
   const kitchenById = new Map(
     kitchens.map((kitchen) => [kitchen.id, kitchen] as const),
   );
-  const aggregates = repository
-    .listOrderAggregates()
+  const aggregates = loadScopedOrderAggregates(repository, scope)
     .slice()
     .sort((left, right) => compareQueuePriority(left.order, right.order));
   const syncRepository = hasSyncReadSupport(repository) ? repository : null;
@@ -1088,6 +1072,21 @@ function buildProductionReadContext(
     providerStateByOrderId,
     readSnapshotByOrderId,
   };
+}
+
+function loadScopedOrderAggregates(
+  repository: ProductionRepository,
+  scope: ProductionReadScope,
+) {
+  if (scope === "operational" && "listOperationalOrderAggregates" in repository) {
+    return (
+      repository.listOperationalOrderAggregates?.({
+        operationalDayStartAt: getOperationalDayStartIso(),
+      }) ?? repository.listOrderAggregates()
+    );
+  }
+
+  return repository.listOrderAggregates();
 }
 
 function createAggregateReadSnapshot({
@@ -1223,7 +1222,11 @@ function getOperationalUnresolvedExceptions(context: ProductionReadContext) {
 
     const aggregate = context.aggregateByOrderId.get(exception.orderId);
 
-    return !aggregate || !isLocallyCanceledOrder(aggregate.order);
+    if (!aggregate) {
+      return false;
+    }
+
+    return !isLocallyCanceledOrder(aggregate.order);
   });
 }
 
@@ -1275,7 +1278,7 @@ function buildSyncAlerts(context: ProductionReadContext): SyncAlert[] {
 }
 
 export function getDashboardData(repository: ProductionRepository): DashboardData {
-  const context = buildProductionReadContext(repository);
+  const context = buildProductionReadContext(repository, "operational");
   const columnStatuses = ["new", "in_preparation", "ready", "canceled"] as const;
   const currentOperationalDayKey = getOperationalDayKey(new Date());
   const currentOperationalDayOrderIds = new Set(
@@ -1386,7 +1389,7 @@ export function getDashboardData(repository: ProductionRepository): DashboardDat
 }
 
 export function getSalonData(repository: ProductionRepository): SalonData {
-  const context = buildProductionReadContext(repository);
+  const context = buildProductionReadContext(repository, "operational");
   const summary = buildSalonSummary(context, {
     scope: "current_day",
     sortDirection: "descending",

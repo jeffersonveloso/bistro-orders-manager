@@ -282,8 +282,8 @@ Objetivo: registrar o que ainda precisa ser tratado alem da simples troca de ban
 
 Escopo adicional recomendado:
 
-- `[ ]` Separar pedidos ativos de historico no hot path operacional
-- `[ ]` Limitar board e salao a uma janela operacional curta ou apenas pedidos abertos
+- `[x]` Separar pedidos ativos de historico no hot path operacional
+- `[x]` Limitar board e salao a uma janela operacional curta ou apenas pedidos abertos
 - `[ ]` Definir estrategia de arquivamento para pedidos concluidos
 - `[ ]` Criar ou materializar um read model operacional proprio para board e salao
 - `[ ]` Atualizar esse read model nas mutacoes locais e nos eventos de sync
@@ -302,6 +302,13 @@ Decisao pratica:
 1. priorizar janela ativa e/ou arquivamento
 2. priorizar read model operacional proprio
 3. migrar para Postgres se a expectativa operacional exigir mais concorrencia, throughput ou crescimento de historico
+
+Implementado nesta etapa:
+
+- board e salao agora pedem ao repositorio apenas agregados operacionais quando o adaptador suporta esse escopo
+- o adaptador SQLite passou a considerar operacionais os pedidos atualizados desde o inicio do dia operacional ou com itens ainda nao prontos
+- pedidos historicos prontos deixaram de pesar no hot path de board e salao
+- detalhes por `orderId` continuam acessando o agregado completo, fora do corte operacional
 
 ## Fase 7 - Migracao para Postgres, se ainda necessaria
 

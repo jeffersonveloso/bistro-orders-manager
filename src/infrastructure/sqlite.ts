@@ -5,6 +5,7 @@ import path from "node:path";
 import BetterSqlite3 from "better-sqlite3";
 
 import type {
+  OperationalOrderAggregateScope,
   OrderProviderPort,
   ProductionRepository,
   ProviderSyncRepository,
@@ -1579,6 +1580,111 @@ function loadAggregateRows(db: SqliteDatabase) {
   };
 }
 
+function loadAggregateRowsForOperationalOrders(
+  db: SqliteDatabase,
+  scope: OperationalOrderAggregateScope,
+) {
+  const orders = db
+    .prepare(
+      `
+        SELECT
+          id,
+          external_id as externalId,
+          reference,
+          customer_name as customerName,
+          local_canceled_at as localCanceledAt,
+          local_canceled_by_area_id as localCanceledByAreaId,
+          local_canceled_by_role as localCanceledByRole,
+          local_cancellation_reason as localCancellationReason,
+          waiter_name as waiterName,
+          source,
+          created_at as createdAt,
+          updated_at as updatedAt
+        FROM orders
+        WHERE
+          updated_at >= ?
+          OR EXISTS (
+            SELECT 1
+            FROM order_items
+            WHERE order_items.order_id = orders.id
+              AND order_items.status <> 'ready'
+          )
+        ORDER BY created_at ASC
+      `,
+    )
+    .all(scope.operationalDayStartAt) as OrderRecord[];
+
+  return loadAggregateRowsForOrderIds(db, orders.map((order) => order.id), orders);
+}
+
+function loadAggregateRowsForOrderIds(
+  db: SqliteDatabase,
+  orderIds: string[],
+  orders: OrderRecord[],
+) {
+  if (orderIds.length === 0) {
+    return {
+      orders,
+      tickets: [],
+      items: [],
+    };
+  }
+
+  const placeholders = orderIds.map(() => "?").join(", ");
+  const tickets = db
+    .prepare(
+      `
+        SELECT
+          id,
+          order_id as orderId,
+          kitchen_id as kitchenId,
+          started_at as startedAt,
+          provider_ready_at as providerReadyAt,
+          created_at as createdAt,
+          updated_at as updatedAt
+        FROM kitchen_tickets
+        WHERE order_id IN (${placeholders})
+      `,
+    )
+    .all(...orderIds) as KitchenTicketRecord[];
+  const items = db
+    .prepare(
+      `
+        SELECT
+          id,
+          order_id as orderId,
+          external_item_id as externalItemId,
+          menu_item_id as menuItemId,
+          name,
+          quantity,
+          notes,
+          modifiers_json as modifiersJson,
+          kitchen_id as kitchenId,
+          status,
+          provider_added_at as providerAddedAt,
+          provider_removed_at as providerRemovedAt,
+          created_at as createdAt,
+          updated_at as updatedAt
+        FROM order_items
+        WHERE order_id IN (${placeholders})
+      `,
+    )
+    .all(...orderIds) as Array<
+      Omit<OrderItemRecord, "modifiers"> & {
+        modifiersJson: string | null;
+      }
+    >;
+
+  return {
+    orders,
+    tickets,
+    items: items.map((item) => ({
+      ...item,
+      modifiers: parseOrderItemModifiersJson(item.modifiersJson),
+    })),
+  };
+}
+
 function loadAggregateRowsForOrder(db: SqliteDatabase, orderId: string) {
   const order = db
     .prepare(
@@ -2939,6 +3045,20 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
     },
     listOrderAggregates() {
       const { orders, tickets, items } = loadAggregateRows(db);
+      const ticketsByOrderId = groupAggregateRowsByOrderId(tickets);
+      const itemsByOrderId = groupAggregateRowsByOrderId(items);
+
+      return orders.map<OrderAggregate>((order) => ({
+        order,
+        tickets: ticketsByOrderId.get(order.id) ?? [],
+        items: itemsByOrderId.get(order.id) ?? [],
+      }));
+    },
+    listOperationalOrderAggregates(scope) {
+      const { orders, tickets, items } = loadAggregateRowsForOperationalOrders(
+        db,
+        scope,
+      );
       const ticketsByOrderId = groupAggregateRowsByOrderId(tickets);
       const itemsByOrderId = groupAggregateRowsByOrderId(items);
 

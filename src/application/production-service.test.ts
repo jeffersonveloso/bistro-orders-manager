@@ -107,16 +107,21 @@ function createSyncException(
 
 function createReadModelRepository({
   aggregate = createAggregate(),
+  aggregates,
+  operationalAggregates,
   unresolvedExceptions = [],
   history = unresolvedExceptions,
   providerStates = [],
 }: {
   aggregate?: OrderAggregate;
+  aggregates?: OrderAggregate[];
+  operationalAggregates?: OrderAggregate[];
   unresolvedExceptions?: SyncExceptionRecord[];
   history?: SyncExceptionRecord[];
   providerStates?: ProviderOrderState[];
 }) {
-  const orderId = aggregate.order.id;
+  const allAggregates = aggregates ?? [aggregate];
+  const scopedOperationalAggregates = operationalAggregates ?? allAggregates;
   const providerStateByExternalOrderId = new Map(
     providerStates.map((state) => [state.externalOrderId, state] as const),
   );
@@ -137,10 +142,15 @@ function createReadModelRepository({
     saveImportedOrder() {},
     replaceImportedOrder() {},
     listOrderAggregates() {
-      return [aggregate];
+      return allAggregates;
+    },
+    listOperationalOrderAggregates() {
+      return scopedOperationalAggregates;
     },
     getOrderAggregate(requestedOrderId: string) {
-      return requestedOrderId === orderId ? aggregate : undefined;
+      return allAggregates.find(
+        (candidate) => candidate.order.id === requestedOrderId,
+      );
     },
     updateItemStatus() {
       throw new Error("not implemented");
@@ -216,7 +226,7 @@ describe("production demo scenarios", () => {
     }
   });
 
-  it("limits the salão summary to the current operational day without trimming the dashboard queue", () => {
+  it("keeps operational carry-over orders while trimming historical ready orders from dashboard and salão summaries", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-05-13T14:00:00.000Z"));
 
@@ -233,24 +243,31 @@ describe("production demo scenarios", () => {
     todayNewerAggregate.items[0]!.status = "ready";
 
     const previousDayAggregate = createAggregate("order_yesterday");
-    previousDayAggregate.order.reference = "Pedido Ontem";
+    previousDayAggregate.order.reference = "Pedido Ontem em preparo";
     previousDayAggregate.order.createdAt = "2026-05-12T23:30:00.000Z";
     previousDayAggregate.order.updatedAt = "2026-05-12T23:30:00.000Z";
-    previousDayAggregate.items[0]!.status = "ready";
+    previousDayAggregate.items[0]!.status = "in_preparation";
+
+    const previousDayReadyAggregate = createAggregate("order_yesterday_ready");
+    previousDayReadyAggregate.order.reference = "Pedido Ontem pronto";
+    previousDayReadyAggregate.order.createdAt = "2026-05-12T21:30:00.000Z";
+    previousDayReadyAggregate.order.updatedAt = "2026-05-12T21:30:00.000Z";
+    previousDayReadyAggregate.items[0]!.status = "ready";
+    previousDayReadyAggregate.items[1]!.status = "ready";
 
     const repository = createReadModelRepository({
-      aggregate: todayOlderAggregate,
+      aggregates: [
+        previousDayReadyAggregate,
+        previousDayAggregate,
+        todayOlderAggregate,
+        todayNewerAggregate,
+      ],
+      operationalAggregates: [
+        previousDayAggregate,
+        todayOlderAggregate,
+        todayNewerAggregate,
+      ],
     });
-
-    repository.listOrderAggregates = () => [
-      previousDayAggregate,
-      todayOlderAggregate,
-      todayNewerAggregate,
-    ];
-    repository.getOrderAggregate = (requestedOrderId: string) =>
-      [previousDayAggregate, todayOlderAggregate, todayNewerAggregate].find(
-        (aggregate) => aggregate.order.id === requestedOrderId,
-      );
 
     try {
       const salonData = getSalonData(repository);
@@ -258,6 +275,9 @@ describe("production demo scenarios", () => {
       const kitchenOneReadyColumn = dashboardData.kitchens
         .find((kitchen) => kitchen.id === "kitchen-1")
         ?.columns.find((column) => column.status === "ready");
+      const kitchenOnePreparingColumn = dashboardData.kitchens
+        .find((kitchen) => kitchen.id === "kitchen-1")
+        ?.columns.find((column) => column.status === "in_preparation");
 
       expect(salonData.summary.map((order) => order.orderId)).toEqual([
         "order_today_newer",
@@ -272,9 +292,44 @@ describe("production demo scenarios", () => {
         "order_today_newer",
         "order_today_older",
       ]);
+      expect(
+        kitchenOnePreparingColumn?.tickets.map((ticket) => ticket.orderId),
+      ).toEqual(["order_yesterday"]);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("hides historical sync alerts once an order leaves the operational scope while keeping detail access intact", () => {
+    const historicalAggregate = createAggregate("order_historical");
+    historicalAggregate.order.reference = "Pedido historico";
+    historicalAggregate.order.createdAt = "2026-05-12T10:00:00.000Z";
+    historicalAggregate.order.updatedAt = "2026-05-12T10:00:00.000Z";
+    historicalAggregate.items.forEach((item) => {
+      item.status = "ready";
+    });
+    const unresolvedException = createSyncException({
+      orderId: "order_historical",
+      externalOrderId: "historical",
+      summary: "Pedido historico divergiu externamente",
+    });
+    const repository = createReadModelRepository({
+      aggregates: [historicalAggregate],
+      operationalAggregates: [],
+      unresolvedExceptions: [unresolvedException],
+    });
+
+    const dashboard = getDashboardData(repository);
+    const detail = getOrderDetailData(repository, "order_historical", "kitchen-1");
+
+    expect(dashboard.openSyncExceptions).toBe(0);
+    expect(dashboard.syncAlerts).toEqual([]);
+    expect(dashboard.salonSummary).toEqual([]);
+    expect(detail?.syncException).toEqual(
+      expect.objectContaining({
+        label: "Mudança externa",
+      }),
+    );
   });
 
   it("seeds acceptance scenarios for single-kitchen, partially-ready, and ready-to-serve orders", () => {
@@ -462,14 +517,9 @@ describe("production demo scenarios", () => {
     olderAggregate.order.updatedAt = "2026-05-11T12:00:00.000Z";
 
     const repository = createReadModelRepository({
-      aggregate: newerAggregate,
+      aggregates: [newerAggregate, olderAggregate],
+      operationalAggregates: [newerAggregate, olderAggregate],
     });
-
-    repository.listOrderAggregates = () => [newerAggregate, olderAggregate];
-    repository.getOrderAggregate = (requestedOrderId: string) =>
-      [newerAggregate, olderAggregate].find(
-        (aggregate) => aggregate.order.id === requestedOrderId,
-      );
 
     const dashboard = getDashboardData(repository);
     const kitchenOneNewColumn = dashboard.kitchens

@@ -11,6 +11,7 @@ const trackedRepositoryReadMethods = new Set([
   "getUnresolvedSyncExceptionForOrder",
   "listKitchens",
   "listOrderAggregates",
+  "listOperationalOrderAggregates",
   "listSyncExceptionsForOrder",
   "listUnresolvedSyncExceptions",
   "listUnresolvedSyncExceptionsByOrderIds",

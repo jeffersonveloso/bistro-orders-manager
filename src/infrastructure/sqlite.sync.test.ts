@@ -21,6 +21,7 @@ import {
   type SyncExceptionRow,
   type SyncRunRow,
 } from "@/src/infrastructure/sqlite";
+import { getOperationalDayStartIso } from "@/src/lib/operational-time";
 
 function createSnapshot(
   externalOrderId: string,
@@ -362,6 +363,101 @@ describe("sqlite sync repository", () => {
         }),
       );
     } finally {
+      context.close();
+    }
+  });
+
+  it("lists only operational aggregates for the board and salão hot paths", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-05-13T14:00:00.000Z"));
+
+    const context = createProductionTestContext();
+
+    try {
+      const carryOverOrderId = importOrder(
+        context.repository,
+        "carry-over-order",
+        "2026-05-12T23:30:00.000Z",
+      );
+      const historicalReadyOrderId = importOrder(
+        context.repository,
+        "historical-ready-order",
+        "2026-05-12T20:00:00.000Z",
+      );
+      const todayReadyOrderId = importOrder(
+        context.repository,
+        "today-ready-order",
+        "2026-05-13T12:00:00.000Z",
+      );
+      const oldTimestamp = "2026-05-12T23:40:00.000Z";
+      const todayTimestamp = "2026-05-13T12:15:00.000Z";
+
+      context.database
+        .prepare(
+          `
+            UPDATE order_items
+            SET status = 'ready', updated_at = ?
+            WHERE order_id = ?
+          `,
+        )
+        .run(oldTimestamp, historicalReadyOrderId);
+      context.database
+        .prepare(
+          `
+            UPDATE kitchen_tickets
+            SET updated_at = ?
+            WHERE order_id = ?
+          `,
+        )
+        .run(oldTimestamp, historicalReadyOrderId);
+      context.database
+        .prepare(
+          `
+            UPDATE orders
+            SET updated_at = ?
+            WHERE id = ?
+          `,
+        )
+        .run(oldTimestamp, historicalReadyOrderId);
+
+      context.database
+        .prepare(
+          `
+            UPDATE order_items
+            SET status = 'ready', updated_at = ?
+            WHERE order_id = ?
+          `,
+        )
+        .run(todayTimestamp, todayReadyOrderId);
+      context.database
+        .prepare(
+          `
+            UPDATE kitchen_tickets
+            SET updated_at = ?
+            WHERE order_id = ?
+          `,
+        )
+        .run(todayTimestamp, todayReadyOrderId);
+      context.database
+        .prepare(
+          `
+            UPDATE orders
+            SET updated_at = ?
+            WHERE id = ?
+          `,
+        )
+        .run(todayTimestamp, todayReadyOrderId);
+
+      const aggregates = context.repository.listOperationalOrderAggregates?.({
+        operationalDayStartAt: getOperationalDayStartIso(new Date()),
+      });
+
+      expect(aggregates?.map((aggregate) => aggregate.order.id)).toEqual([
+        carryOverOrderId,
+        todayReadyOrderId,
+      ]);
+    } finally {
+      vi.useRealTimers();
       context.close();
     }
   });

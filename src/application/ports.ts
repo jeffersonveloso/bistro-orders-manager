@@ -96,6 +96,10 @@ export interface CatalogAdminProviderPort {
   ): Promise<PublishCatalogExternalIdResult>;
 }
 
+export interface OperationalOrderAggregateScope {
+  operationalDayStartAt: string;
+}
+
 export interface ProductionRepository {
   listKitchens(): Kitchen[];
   listKitchenMappings(): MenuItemKitchenMapping[];
@@ -103,6 +107,9 @@ export interface ProductionRepository {
   saveImportedOrder(order: SplitOrderResult): void;
   replaceImportedOrder(order: SplitOrderResult): void;
   listOrderAggregates(): OrderAggregate[];
+  listOperationalOrderAggregates?(
+    scope: OperationalOrderAggregateScope,
+  ): OrderAggregate[];
   getOrderAggregate(orderId: string): OrderAggregate | undefined;
   updateItemStatus(
     orderId: string,
