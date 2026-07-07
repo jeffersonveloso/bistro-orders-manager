@@ -190,17 +190,17 @@ Estimativa:
 
 ## Fase 4 - Reduzir polling e melhorar estrategia de atualizacao
 
-Status: `[ ] Pendente`
+Status: `[x] Concluida`
 
 Objetivo: diminuir pressao de leitura sem perder operacao em tempo util.
 
 Mudancas:
 
-- `[ ]` Aumentar intervalo de polling do board
-- `[ ]` Aumentar intervalo de polling do detalhe
-- `[ ]` Aumentar intervalo de polling do salao
-- `[ ]` Usar invalidacao agressiva apenas apos mutacoes locais
-- `[ ]` Pausar polling quando a tela estiver em background, se aceitavel
+- `[x]` Aumentar intervalo de polling do board
+- `[x]` Aumentar intervalo de polling do detalhe
+- `[x]` Aumentar intervalo de polling do salao
+- `[x]` Usar invalidacao agressiva apenas apos mutacoes locais
+- `[x]` Pausar polling quando a tela estiver em background, se aceitavel
 
 Resultado esperado:
 

@@ -14,6 +14,9 @@ import {
 export const boardQueryKey = ["board"] as const;
 export const orderQueryRootKey = ["order"] as const;
 export const salonQueryKey = ["salon"] as const;
+const boardRefetchIntervalMs = 10_000;
+const orderDetailRefetchIntervalMs = 5_000;
+const salonRefetchIntervalMs = 15_000;
 
 export function canManageKitchen(
   managedKitchenIds: readonly KitchenAreaId[],
@@ -27,8 +30,8 @@ export function getBoardQueryOptions(initialData?: DashboardData) {
     initialData,
     queryFn: fetchBoard,
     queryKey: boardQueryKey,
-    refetchInterval: 4_000,
-    refetchIntervalInBackground: true,
+    refetchInterval: () => getVisibleRefetchInterval(boardRefetchIntervalMs),
+    refetchIntervalInBackground: false,
   } as const;
 }
 
@@ -59,8 +62,9 @@ export function getOrderDetailQueryOptions({
     initialData,
     queryFn: () => fetchOrderDetail(orderId, kitchenId),
     queryKey: getOrderDetailQueryKey(orderId, kitchenId),
-    refetchInterval: 2_500,
-    refetchIntervalInBackground: true,
+    refetchInterval: () =>
+      getVisibleRefetchInterval(orderDetailRefetchIntervalMs),
+    refetchIntervalInBackground: false,
   } as const;
 }
 
@@ -79,8 +83,8 @@ export function getSalonQueryOptions(initialData?: SalonData) {
     initialData,
     queryFn: fetchSalon,
     queryKey: salonQueryKey,
-    refetchInterval: 4_000,
-    refetchIntervalInBackground: true,
+    refetchInterval: () => getVisibleRefetchInterval(salonRefetchIntervalMs),
+    refetchIntervalInBackground: false,
   } as const;
 }
 
@@ -128,4 +132,12 @@ async function fetchOrderDetail(orderId: string, kitchenId: KitchenAreaId) {
 
 async function fetchSalon() {
   return fetchJson<SalonData>("/api/salon");
+}
+
+function getVisibleRefetchInterval(intervalMs: number) {
+  if (typeof document === "undefined") {
+    return intervalMs;
+  }
+
+  return document.visibilityState === "hidden" ? false : intervalMs;
 }

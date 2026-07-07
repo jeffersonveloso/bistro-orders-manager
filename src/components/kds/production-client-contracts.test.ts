@@ -16,7 +16,9 @@ import {
 } from "@/src/components/kds/local-cancel-order-dialog";
 import { OrderDetailClient } from "@/src/components/kds/order-detail-client";
 import {
+  getBoardQueryOptions,
   getDashboardInvalidationKeys,
+  getOrderDetailQueryOptions,
   getSalonQueryOptions,
 } from "@/src/components/kds/production-client-contracts";
 import { ReadyStatusRevertDialog } from "@/src/components/kds/ready-status-revert-dialog";
@@ -73,6 +75,55 @@ function focusDashboardTicketOnVisibleColumn(
 describe("production client contracts", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("slows polling down and pauses it while the page is hidden", () => {
+    const originalDocument = globalThis.document;
+
+    try {
+      Object.defineProperty(globalThis, "document", {
+        configurable: true,
+        value: {
+          visibilityState: "visible",
+        },
+      });
+
+      expect(getBoardQueryOptions().refetchInterval()).toBe(10_000);
+      expect(
+        getOrderDetailQueryOptions({
+          kitchenId: testKitchenIds.kitchen1,
+          orderId: "order_anota-101",
+        }).refetchInterval(),
+      ).toBe(5_000);
+      expect(getSalonQueryOptions().refetchInterval()).toBe(15_000);
+      expect(getBoardQueryOptions().refetchIntervalInBackground).toBe(false);
+      expect(getSalonQueryOptions().refetchIntervalInBackground).toBe(false);
+
+      Object.defineProperty(globalThis, "document", {
+        configurable: true,
+        value: {
+          visibilityState: "hidden",
+        },
+      });
+
+      expect(getBoardQueryOptions().refetchInterval()).toBe(false);
+      expect(
+        getOrderDetailQueryOptions({
+          kitchenId: testKitchenIds.kitchen1,
+          orderId: "order_anota-101",
+        }).refetchInterval(),
+      ).toBe(false);
+      expect(getSalonQueryOptions().refetchInterval()).toBe(false);
+    } finally {
+      if (typeof originalDocument === "undefined") {
+        delete (globalThis as { document?: Document }).document;
+      } else {
+        Object.defineProperty(globalThis, "document", {
+          configurable: true,
+          value: originalDocument,
+        });
+      }
+    }
   });
 
   it("fetches salão reads from /api/salon", async () => {
