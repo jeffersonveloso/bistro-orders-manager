@@ -5,6 +5,10 @@ import type { ProductionRepository } from "@/src/application/ports";
 import { getDashboardData } from "@/src/application/production-service";
 import { maybeRefreshRuntimeProviderSync } from "@/src/infrastructure/runtime-provider-sync-refresh";
 import { getProductionRepository } from "@/src/infrastructure/sqlite";
+import {
+  instrumentProductionReadRepository,
+  ReadPerformanceTracker,
+} from "@/src/lib/read-performance";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,13 +25,29 @@ export async function handleGetBoard(
   return withKitchenArea(
     request,
     async () => {
-      await runReadRefresh(dependencies);
-
-      return jsonNoStore(
-        getDashboardData(
-          dependencies.repository ?? getProductionRepository(),
-        ),
+      const tracker = new ReadPerformanceTracker(
+        "/api/board",
+        dependencies.env,
       );
+      await tracker.measureProviderRefresh(() => runReadRefresh(dependencies));
+      const repository = instrumentProductionReadRepository(
+        dependencies.repository ?? getProductionRepository(),
+        tracker,
+      );
+      const response = jsonNoStore(
+        tracker.measureReadModel(() => getDashboardData(repository)),
+      );
+      const summary = tracker.finish();
+
+      tracker.logSummary(summary);
+
+      for (const [headerName, headerValue] of Object.entries(
+        tracker.toHeaders(summary),
+      )) {
+        response.headers.set(headerName, headerValue);
+      }
+
+      return response;
     },
     dependencies,
   );

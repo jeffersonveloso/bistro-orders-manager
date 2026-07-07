@@ -104,6 +104,9 @@ describe("protected production read routes", () => {
       );
       expect(body.kitchens).toBeUndefined();
       expect(body.syncAlerts).toBeUndefined();
+      expect(response.headers.get("server-timing")).toContain("provider-refresh;dur=");
+      expect(response.headers.get("server-timing")).toContain("repository-read;dur=");
+      expect(response.headers.get("server-timing")).toContain("read-model-assembly;dur=");
       expect(refresh).toHaveBeenCalledTimes(1);
     } finally {
       context.close();
@@ -335,6 +338,10 @@ describe("protected production read routes", () => {
       expect(boardResponse.status).toBe(200);
       expect(detailResponse.status).toBe(200);
       expect(refresh).toHaveBeenCalledTimes(2);
+      expect(boardResponse.headers.get("server-timing")).toContain("total;dur=");
+      expect(detailResponse.headers.get("server-timing")).toContain(
+        "read-model-total;dur=",
+      );
       expect(board.syncAlerts).toEqual(
         expect.arrayContaining([
           expect.objectContaining({

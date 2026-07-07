@@ -10,6 +10,10 @@ import { getOrderDetailData } from "@/src/application/production-service";
 import type { KitchenAreaId } from "@/src/domain/area-access";
 import { maybeRefreshRuntimeProviderSync } from "@/src/infrastructure/runtime-provider-sync-refresh";
 import { getProductionRepository } from "@/src/infrastructure/sqlite";
+import {
+  instrumentProductionReadRepository,
+  ReadPerformanceTracker,
+} from "@/src/lib/read-performance";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -49,13 +53,24 @@ export async function handleGetOrderDetail(
         throw error;
       }
 
-      await runReadRefresh(dependencies);
-
-      const data = getOrderDetailData(
-        dependencies.repository ?? getProductionRepository(),
-        orderId,
-        focusKitchenId,
+      const tracker = new ReadPerformanceTracker(
+        "/api/orders/[orderId]",
+        dependencies.env,
       );
+      await tracker.measureProviderRefresh(() => runReadRefresh(dependencies));
+      const repository = instrumentProductionReadRepository(
+        dependencies.repository ?? getProductionRepository(),
+        tracker,
+      );
+
+      const data = tracker.measureReadModel(() =>
+        getOrderDetailData(
+          repository,
+          orderId,
+          focusKitchenId,
+        ),
+      );
+      const summary = tracker.finish();
 
       if (!data) {
         return jsonNoStore("Order not found", { status: 404 });
@@ -65,7 +80,17 @@ export async function handleGetOrderDetail(
         return forbiddenAreaResponse();
       }
 
-      return jsonNoStore(data);
+      const response = jsonNoStore(data);
+
+      for (const [headerName, headerValue] of Object.entries(
+        tracker.toHeaders(summary),
+      )) {
+        response.headers.set(headerName, headerValue);
+      }
+
+      tracker.logSummary(summary);
+
+      return response;
     },
     dependencies,
   );
