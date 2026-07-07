@@ -118,6 +118,7 @@ Operational intent:
 
 - the webhook path is the fast path
 - reconciliation is the safety net for lost, delayed, or replayed provider events
+- protected read pages and read APIs do not auto-trigger reconciliation anymore
 - manual replay should target a specific `externalOrderId` whenever the failure scope is narrow
 
 Local QA confirmed the route contract, accepted headers, replay body variants, and list-based reconciliation behavior. The actual scheduler owner, cadence, and production trigger still depend on pilot deployment access.

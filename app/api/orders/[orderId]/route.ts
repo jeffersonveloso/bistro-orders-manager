@@ -8,7 +8,6 @@ import { AreaAuthorizationError } from "@/src/application/area-access-service";
 import type { ProductionRepository } from "@/src/application/ports";
 import { getOrderDetailData } from "@/src/application/production-service";
 import type { KitchenAreaId } from "@/src/domain/area-access";
-import { maybeRefreshRuntimeProviderSync } from "@/src/infrastructure/runtime-provider-sync-refresh";
 import { getProductionRepository } from "@/src/infrastructure/sqlite";
 import {
   instrumentProductionReadRepository,
@@ -19,7 +18,6 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 interface OrderDetailRouteDependencies extends AreaAccessRouteDependencies {
-  refresh?: () => Promise<void> | void;
   repository?: ProductionRepository;
 }
 
@@ -57,7 +55,6 @@ export async function handleGetOrderDetail(
         "/api/orders/[orderId]",
         dependencies.env,
       );
-      await tracker.measureProviderRefresh(() => runReadRefresh(dependencies));
       const repository = instrumentProductionReadRepository(
         dependencies.repository ?? getProductionRepository(),
         tracker,
@@ -103,15 +100,4 @@ export async function GET(
   const { orderId } = await params;
 
   return handleGetOrderDetail(request, { orderId });
-}
-
-async function runReadRefresh(dependencies: OrderDetailRouteDependencies) {
-  const refresh = dependencies.refresh;
-
-  if (refresh) {
-    await refresh();
-    return;
-  }
-
-  await maybeRefreshRuntimeProviderSync(dependencies.env);
 }

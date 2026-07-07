@@ -43,7 +43,6 @@ Impacto:
 
 Arquivos:
 
-- `src/infrastructure/runtime-provider-sync-refresh.ts`
 - `app/api/board/route.ts`
 - `app/page.tsx`
 - `app/salon/page.tsx`
@@ -141,18 +140,18 @@ Estimativa:
 
 ## Fase 2 - Tirar sync externo do caminho de leitura
 
-Status: `[ ] Pendente`
+Status: `[x] Concluida`
 
 Objetivo: separar navegacao operacional de sincronizacao externa.
 
 Mudancas:
 
-- `[ ]` Remover `maybeRefreshRuntimeProviderSync()` das rotas de leitura
-- `[ ]` Remover `maybeRefreshRuntimeProviderSync()` das paginas de leitura
-- `[ ]` Manter sincronizacao via webhook
-- `[ ]` Manter sincronizacao via rota interna autenticada
-- `[ ]` Definir execucao por job agendado
-- `[ ]` Avaliar refresh manual no board via botao explicito
+- `[x]` Remover `maybeRefreshRuntimeProviderSync()` das rotas de leitura
+- `[x]` Remover `maybeRefreshRuntimeProviderSync()` das paginas de leitura
+- `[x]` Manter sincronizacao via webhook
+- `[x]` Manter sincronizacao via rota interna autenticada
+- `[x]` Definir execucao por job agendado
+- `[x]` Avaliar refresh manual no board via botao explicito
 
 Resultado esperado:
 

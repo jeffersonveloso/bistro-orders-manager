@@ -75,7 +75,6 @@ describe("protected production read routes", () => {
       importProviderOrders: true,
     });
     const config = createRuntimeConfig();
-    const refresh = vi.fn(async () => {});
 
     try {
       const response = await handleGetSalon(
@@ -83,7 +82,6 @@ describe("protected production read routes", () => {
         {
           config,
           now: new Date("2026-05-13T12:00:00.000Z"),
-          refresh,
           repository: context.repository,
         },
       );
@@ -107,7 +105,6 @@ describe("protected production read routes", () => {
       expect(response.headers.get("server-timing")).toContain("provider-refresh;dur=");
       expect(response.headers.get("server-timing")).toContain("repository-read;dur=");
       expect(response.headers.get("server-timing")).toContain("read-model-assembly;dur=");
-      expect(refresh).toHaveBeenCalledTimes(1);
     } finally {
       context.close();
     }
@@ -130,7 +127,6 @@ describe("protected production read routes", () => {
         {
           config,
           now: new Date("2026-05-13T12:00:00.000Z"),
-          refresh: vi.fn(async () => {}),
           repository: context.repository,
         },
       );
@@ -143,13 +139,12 @@ describe("protected production read routes", () => {
     }
   });
 
-  it("returns 403 for GET /api/orders/[orderId]?kitchen=kitchen-2 from a kitchen-1 session before refresh runs", async () => {
+  it("returns 403 for GET /api/orders/[orderId]?kitchen=kitchen-2 from a kitchen-1 session", async () => {
     const context = createProductionTestContext({
       applyDemoScenarios: true,
       importProviderOrders: true,
     });
     const config = createRuntimeConfig();
-    const refresh = vi.fn(async () => {});
 
     try {
       const response = await handleGetOrderDetail(
@@ -161,14 +156,12 @@ describe("protected production read routes", () => {
         {
           config,
           now: new Date("2026-05-13T12:00:00.000Z"),
-          refresh,
           repository: context.repository,
         },
       );
 
       expect(response.status).toBe(403);
       expect(await response.json()).toBe("Forbidden");
-      expect(refresh).not.toHaveBeenCalled();
     } finally {
       context.close();
     }
@@ -194,7 +187,6 @@ describe("protected production read routes", () => {
         {
           config,
           now: new Date("2026-05-13T12:00:00.000Z"),
-          refresh: vi.fn(async () => {}),
           repository: context.repository,
         },
       );
@@ -212,7 +204,6 @@ describe("protected production read routes", () => {
       importProviderOrders: true,
     });
     const config = createRuntimeConfig();
-    const refresh = vi.fn(async () => {});
 
     try {
       const response = await handleGetBoard(
@@ -220,14 +211,12 @@ describe("protected production read routes", () => {
         {
           config,
           now: new Date("2026-05-13T12:00:00.000Z"),
-          refresh,
           repository: context.repository,
         },
       );
 
       expect(response.status).toBe(403);
       expect(await response.json()).toBe("Forbidden");
-      expect(refresh).not.toHaveBeenCalled();
     } finally {
       context.close();
     }
@@ -252,7 +241,6 @@ describe("protected production read routes", () => {
         {
           config,
           now: new Date("2026-05-13T12:00:00.000Z"),
-          refresh: vi.fn(async () => {}),
           repository: context.repository,
         },
       );
@@ -268,24 +256,21 @@ describe("protected production read routes", () => {
     }
   });
 
-  it("returns 401 for missing-session GET /api/board before refresh runs", async () => {
+  it("returns 401 for missing-session GET /api/board", async () => {
     const context = createProductionTestContext({
       importProviderOrders: true,
     });
     const config = createRuntimeConfig();
-    const refresh = vi.fn(async () => {});
 
     try {
       const response = await handleGetBoard(createRequest("/api/board"), {
         config,
         now: new Date("2026-05-13T12:00:00.000Z"),
-        refresh,
         repository: context.repository,
       });
 
       expect(response.status).toBe(401);
       expect(await response.json()).toBe("Unauthorized");
-      expect(refresh).not.toHaveBeenCalled();
     } finally {
       context.close();
     }
@@ -296,7 +281,6 @@ describe("protected production read routes", () => {
       importProviderOrders: true,
     });
     const config = createRuntimeConfig();
-    const refresh = vi.fn(async () => {});
 
     context.repository.openOrRefreshException({
       provider: "anota_ai",
@@ -315,7 +299,6 @@ describe("protected production read routes", () => {
         {
           config,
           now: new Date("2026-05-13T12:00:00.000Z"),
-          refresh,
           repository: context.repository,
         },
       );
@@ -329,7 +312,6 @@ describe("protected production read routes", () => {
         {
           config,
           now: new Date("2026-05-13T12:00:00.000Z"),
-          refresh,
           repository: context.repository,
         },
       );
@@ -337,7 +319,6 @@ describe("protected production read routes", () => {
 
       expect(boardResponse.status).toBe(200);
       expect(detailResponse.status).toBe(200);
-      expect(refresh).toHaveBeenCalledTimes(2);
       expect(boardResponse.headers.get("server-timing")).toContain("total;dur=");
       expect(detailResponse.headers.get("server-timing")).toContain(
         "read-model-total;dur=",

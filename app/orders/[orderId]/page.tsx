@@ -11,13 +11,11 @@ import {
   isElevatedAccessRole,
   type KitchenAreaId,
 } from "@/src/domain/area-access";
-import { maybeRefreshRuntimeProviderSync } from "@/src/infrastructure/runtime-provider-sync-refresh";
 import { getProductionRepository } from "@/src/infrastructure/sqlite";
 
 export const dynamic = "force-dynamic";
 
 export interface OrderPageDependencies extends AreaPageDependencies {
-  refresh?: () => Promise<void> | void;
   repository?: ProductionRepository;
 }
 
@@ -73,8 +71,6 @@ export async function loadOrderPage(
   if (!aggregate.tickets.some((ticket) => ticket.kitchenId === focusKitchenId)) {
     redirect(getCanonicalAreaPath(kitchenId));
   }
-
-  await runReadRefresh(dependencies);
 
   const initialData = getOrderDetailData(repository, orderId, focusKitchenId);
   const managedKitchenIds = hasElevatedAccess
@@ -155,15 +151,4 @@ function appendReturnToParam(path: string, returnTo: string) {
   const searchParams = new URLSearchParams({ returnTo });
 
   return `${path}${separator}${searchParams.toString()}`;
-}
-
-async function runReadRefresh(dependencies: OrderPageDependencies) {
-  const refresh = dependencies.refresh;
-
-  if (refresh) {
-    await refresh();
-    return;
-  }
-
-  await maybeRefreshRuntimeProviderSync(dependencies.env);
 }

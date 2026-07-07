@@ -106,18 +106,14 @@ describe("protected server pages", () => {
     process.env = { ...originalEnv };
   });
 
-  it("redirects unauthenticated access to app/page.tsx before refresh runs", async () => {
-    const refresh = vi.fn(async () => {});
-
+  it("redirects unauthenticated access to app/page.tsx", async () => {
     await expect(
       loadHomePage({
         config: createRuntimeConfig(),
         cookieStore: createCookieStore(createRuntimeConfig()),
         now: new Date("2026-05-13T12:00:00.000Z"),
-        refresh,
       }),
     ).rejects.toThrow("NEXT_REDIRECT:/access");
-    expect(refresh).not.toHaveBeenCalled();
   });
 
   it("reads the session from next/headers when no cookieStore dependency is injected", async () => {
@@ -203,19 +199,16 @@ describe("protected server pages", () => {
     ).rejects.toThrow("NEXT_REDIRECT:/access");
   });
 
-  it("redirects a salão session from / to /salon before refresh runs", async () => {
+  it("redirects a salão session from / to /salon", async () => {
     const config = createRuntimeConfig();
-    const refresh = vi.fn(async () => {});
 
     await expect(
       loadHomePage({
         config,
         cookieStore: createCookieStore(config, "salon"),
         now: new Date("2026-05-13T12:00:00.000Z"),
-        refresh,
       }),
     ).rejects.toThrow("NEXT_REDIRECT:/salon");
-    expect(refresh).not.toHaveBeenCalled();
   });
 
   it("keeps authorized kitchen board bootstrap working after the page guard", async () => {
@@ -224,21 +217,18 @@ describe("protected server pages", () => {
       importProviderOrders: true,
     });
     const config = createRuntimeConfig();
-    const refresh = vi.fn(async () => {});
 
     try {
       const result = await loadHomePage({
         config,
         cookieStore: createCookieStore(config, "kitchen-1"),
         now: new Date("2026-05-13T12:00:00.000Z"),
-        refresh,
         repository: context.repository,
       });
 
       expect(result.activeKitchenId).toBe(kitchen1Id);
       expect(result.initialData.kitchens).toHaveLength(2);
       expect(result.initialData.generatedAt).toEqual(expect.any(String));
-      expect(refresh).toHaveBeenCalledTimes(1);
     } finally {
       context.close();
     }
@@ -264,19 +254,16 @@ describe("protected server pages", () => {
     expect(page.props.initialData.kitchens).toHaveLength(2);
   });
 
-  it("loads the salão page only for a salão session and rejects kitchen sessions before refresh", async () => {
+  it("loads the salão page only for a salão session and rejects kitchen sessions", async () => {
     const config = createRuntimeConfig();
-    const refresh = vi.fn(async () => {});
 
     await expect(
       loadSalonPage({
         config,
         cookieStore: createCookieStore(config, "kitchen-2"),
         now: new Date("2026-05-13T12:00:00.000Z"),
-        refresh,
       }),
     ).rejects.toThrow("NEXT_REDIRECT:/");
-    expect(refresh).not.toHaveBeenCalled();
   });
 
   it("keeps the salão bootstrap working after auth succeeds", async () => {
@@ -285,19 +272,16 @@ describe("protected server pages", () => {
       importProviderOrders: true,
     });
     const config = createRuntimeConfig();
-    const refresh = vi.fn(async () => {});
 
     try {
       const result = await loadSalonPage({
         config,
         cookieStore: createCookieStore(config, "salon"),
         now: new Date("2026-05-13T12:00:00.000Z"),
-        refresh,
         repository: context.repository,
       });
 
       expect(result.initialData.summary.length).toBeGreaterThan(0);
-      expect(refresh).toHaveBeenCalledTimes(1);
     } finally {
       context.close();
     }
@@ -320,7 +304,6 @@ describe("protected server pages", () => {
 
   it("defaults /orders/[orderId] to the authenticated kitchen without redirecting", async () => {
     const config = createRuntimeConfig();
-    const refresh = vi.fn(async () => {});
 
     const result = await loadOrderPage(
       {
@@ -331,21 +314,18 @@ describe("protected server pages", () => {
         config,
         cookieStore: createCookieStore(config, "kitchen-1"),
         now: new Date("2026-05-13T12:00:00.000Z"),
-        refresh,
       },
     );
 
     expect(result.focusKitchenId).toBe(kitchen1Id);
-    expect(refresh).toHaveBeenCalledTimes(1);
   });
 
-  it("redirects a kitchen away from an order detail it does not own before refresh runs", async () => {
+  it("redirects a kitchen away from an order detail it does not own", async () => {
     const context = createProductionTestContext({
       applyDemoScenarios: true,
       importProviderOrders: true,
     });
     const config = createRuntimeConfig();
-    const refresh = vi.fn(async () => {});
 
     try {
       await expect(
@@ -358,12 +338,10 @@ describe("protected server pages", () => {
             config,
             cookieStore: createCookieStore(config, "kitchen-2"),
             now: new Date("2026-05-13T12:00:00.000Z"),
-            refresh,
             repository: context.repository,
           },
         ),
       ).rejects.toThrow("NEXT_REDIRECT:/");
-      expect(refresh).not.toHaveBeenCalled();
     } finally {
       context.close();
     }
@@ -375,7 +353,6 @@ describe("protected server pages", () => {
       importProviderOrders: true,
     });
     const config = createRuntimeConfig();
-    const refresh = vi.fn(async () => {});
 
     try {
       const result = await loadOrderPage(
@@ -387,7 +364,6 @@ describe("protected server pages", () => {
           config,
           cookieStore: createCookieStore(config, "kitchen-1"),
           now: new Date("2026-05-13T12:00:00.000Z"),
-          refresh,
           repository: context.repository,
         },
       );
@@ -395,7 +371,6 @@ describe("protected server pages", () => {
       expect(result.kitchenId).toBe(kitchen1Id);
       expect(result.initialData.focusKitchenId).toBe(kitchen1Id);
       expect(result.orderId).toBe("order_anota-101");
-      expect(refresh).toHaveBeenCalledTimes(1);
     } finally {
       context.close();
     }
