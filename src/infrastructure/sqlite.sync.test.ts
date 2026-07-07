@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import BetterSqlite3 from "better-sqlite3";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -115,6 +116,93 @@ function countRows(context: ReturnType<typeof createProductionTestContext>, tabl
 }
 
 describe("sqlite sync repository", () => {
+  it("configures operational pragmas and indexes for the hot production paths", () => {
+    const context = createProductionTestContext();
+
+    try {
+      const journalMode = context.database.pragma("journal_mode", {
+        simple: true,
+      });
+      const synchronous = context.database.pragma("synchronous", {
+        simple: true,
+      });
+      const busyTimeout = context.database.pragma("busy_timeout", {
+        simple: true,
+      });
+      const orderItemIndexes = (
+        context.database.prepare("PRAGMA index_list(order_items)").all() as Array<{
+          name: string;
+        }>
+      ).map((row) => row.name);
+      const orderIndexes = (
+        context.database.prepare("PRAGMA index_list(orders)").all() as Array<{
+          name: string;
+        }>
+      ).map((row) => row.name);
+      const ticketIndexes = (
+        context.database
+          .prepare("PRAGMA index_list(kitchen_tickets)")
+          .all() as Array<{ name: string }>
+      ).map((row) => row.name);
+
+      expect(["memory", "wal"]).toContain(String(journalMode).toLowerCase());
+      expect(synchronous).toBe(1);
+      expect(busyTimeout).toBe(5000);
+      expect(orderIndexes).toEqual(
+        expect.arrayContaining(["idx_orders_created_at", "idx_orders_updated_at"]),
+      );
+      expect(ticketIndexes).toContain("idx_kitchen_tickets_kitchen_updated");
+      expect(orderItemIndexes).toEqual(
+        expect.arrayContaining([
+          "idx_order_items_kitchen_status_updated",
+          "idx_order_items_order_kitchen",
+          "idx_order_items_order_status",
+        ]),
+      );
+    } finally {
+      context.close();
+    }
+  });
+
+  it("keeps file-backed runtime repositories in WAL mode", () => {
+    const targetDirectory = fs.mkdtempSync(
+      path.join(os.tmpdir(), "bistro-sqlite-wal-"),
+    );
+    const databasePath = path.join(targetDirectory, "runtime.sqlite");
+
+    resetProductionRepositoryForTests();
+    process.env.BISTRO_DATABASE_PATH = databasePath;
+    process.env.BISTRO_ORDER_SYNC_PROVIDER_MODE = "mock";
+
+    try {
+      getProductionRepository();
+
+      const db = new BetterSqlite3(databasePath, {
+        readonly: true,
+      });
+
+      try {
+        expect(
+          String(
+            db.pragma("journal_mode", {
+              simple: true,
+            }),
+          ).toLowerCase(),
+        ).toBe("wal");
+      } finally {
+        db.close();
+      }
+    } finally {
+      resetProductionRepositoryForTests();
+      delete process.env.BISTRO_DATABASE_PATH;
+      delete process.env.BISTRO_ORDER_SYNC_PROVIDER_MODE;
+      fs.rmSync(targetDirectory, {
+        force: true,
+        recursive: true,
+      });
+    }
+  });
+
   it("enforces unique provider item ids and unique item names in kitchen mappings", () => {
     const context = createProductionTestContext({
       initialKitchenMappings: [],
@@ -246,6 +334,36 @@ describe("sqlite sync repository", () => {
     expect(exception.status).toBe("acknowledged");
     expect(exception.details).toEqual({ changedFields: ["items"] });
     expect(exception.acknowledgedVia).toBe("salon");
+  });
+
+  it("loads a single aggregate directly without rebuilding the full order list", () => {
+    const context = createProductionTestContext();
+
+    try {
+      const orderId = importOrder(context.repository, "aggregate-direct");
+      const aggregate = context.repository.getOrderAggregate(orderId);
+
+      expect(aggregate).toEqual(
+        expect.objectContaining({
+          order: expect.objectContaining({
+            id: orderId,
+            externalId: "aggregate-direct",
+          }),
+          tickets: expect.arrayContaining([
+            expect.objectContaining({
+              orderId,
+            }),
+          ]),
+          items: expect.arrayContaining([
+            expect.objectContaining({
+              orderId,
+            }),
+          ]),
+        }),
+      );
+    } finally {
+      context.close();
+    }
   });
 
   it("persists exception lifecycle transitions and preserves acknowledged refresh state", () => {

@@ -213,18 +213,18 @@ Estimativa:
 
 ## Fase 5 - Indices e ajustes SQLite
 
-Status: `[ ] Pendente`
+Status: `[x] Concluida`
 
 Objetivo: melhorar o banco atual antes de trocar de tecnologia.
 
 Mudancas:
 
-- `[ ]` Adicionar indices operacionais
-- `[ ]` Revisar queries de update mais quentes
-- `[ ]` Revisar queries de leitura mais quentes
-- `[ ]` Validar pragmas adequados ao ambiente local
-- `[ ]` Revisar estrategia de crescimento do arquivo SQLite
-- `[ ]` Revisar estrategia de uso de WAL
+- `[x]` Adicionar indices operacionais
+- `[x]` Revisar queries de update mais quentes
+- `[x]` Revisar queries de leitura mais quentes
+- `[x]` Validar pragmas adequados ao ambiente local
+- `[x]` Revisar estrategia de crescimento do arquivo SQLite
+- `[x]` Revisar estrategia de uso de WAL
 
 Resultado esperado:
 

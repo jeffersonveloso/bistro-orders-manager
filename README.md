@@ -170,6 +170,14 @@ data/bistro-production.sqlite
 
 Override it with `BISTRO_DATABASE_PATH` when you need an isolated file for QA, E2E, or a live-like rehearsal.
 
+Runtime SQLite notes:
+
+- the runtime database uses `journal_mode = WAL`
+- the runtime database uses `synchronous = NORMAL`
+- the runtime database uses `busy_timeout = 5000`
+- companion `-wal` and `-shm` files are expected beside the main SQLite file during operation
+- database growth review should consider the main `.sqlite` file together with `.sqlite-wal`
+
 On startup it will:
 
 1. create tables if needed

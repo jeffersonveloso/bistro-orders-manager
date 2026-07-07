@@ -158,6 +158,8 @@ function createDatabase(databasePath: string) {
   const db = new BetterSqlite3(databasePath);
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
+  db.pragma("synchronous = NORMAL");
+  db.pragma("busy_timeout = 5000");
 
   return db;
 }
@@ -370,6 +372,18 @@ function migrate(db: SqliteDatabase) {
       ON order_sync_exceptions(status, order_id, last_seen_at DESC);
     CREATE INDEX IF NOT EXISTS idx_order_sync_exceptions_provider_lookup
       ON order_sync_exceptions(provider, kind, external_order_id, order_id, last_seen_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_orders_created_at
+      ON orders(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_orders_updated_at
+      ON orders(updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_kitchen_tickets_kitchen_updated
+      ON kitchen_tickets(kitchen_id, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_order_items_order_kitchen
+      ON order_items(order_id, kitchen_id);
+    CREATE INDEX IF NOT EXISTS idx_order_items_order_status
+      ON order_items(order_id, status);
+    CREATE INDEX IF NOT EXISTS idx_order_items_kitchen_status_updated
+      ON order_items(kitchen_id, status, updated_at DESC);
   `);
 
   ensureProviderMappingColumns(db);
@@ -1562,6 +1576,88 @@ function loadAggregateRows(db: SqliteDatabase) {
       ...item,
       modifiers: parseOrderItemModifiersJson(item.modifiersJson),
     })),
+  };
+}
+
+function loadAggregateRowsForOrder(db: SqliteDatabase, orderId: string) {
+  const order = db
+    .prepare(
+      `
+        SELECT
+          id,
+          external_id as externalId,
+          reference,
+          customer_name as customerName,
+          local_canceled_at as localCanceledAt,
+          local_canceled_by_area_id as localCanceledByAreaId,
+          local_canceled_by_role as localCanceledByRole,
+          local_cancellation_reason as localCancellationReason,
+          waiter_name as waiterName,
+          source,
+          created_at as createdAt,
+          updated_at as updatedAt
+        FROM orders
+        WHERE id = ?
+      `,
+    )
+    .get(orderId) as OrderRecord | undefined;
+
+  if (!order) {
+    return undefined;
+  }
+
+  const tickets = db
+    .prepare(
+      `
+        SELECT
+          id,
+          order_id as orderId,
+          kitchen_id as kitchenId,
+          started_at as startedAt,
+          provider_ready_at as providerReadyAt,
+          created_at as createdAt,
+          updated_at as updatedAt
+        FROM kitchen_tickets
+        WHERE order_id = ?
+      `,
+    )
+    .all(orderId) as KitchenTicketRecord[];
+
+  const items = db
+    .prepare(
+      `
+        SELECT
+          id,
+          order_id as orderId,
+          external_item_id as externalItemId,
+          menu_item_id as menuItemId,
+          name,
+          quantity,
+          notes,
+          modifiers_json as modifiersJson,
+          kitchen_id as kitchenId,
+          status,
+          provider_added_at as providerAddedAt,
+          provider_removed_at as providerRemovedAt,
+          created_at as createdAt,
+          updated_at as updatedAt
+        FROM order_items
+        WHERE order_id = ?
+      `,
+    )
+    .all(orderId) as Array<
+      Omit<OrderItemRecord, "modifiers"> & {
+        modifiersJson: string | null;
+      }
+    >;
+
+  return {
+    items: items.map((item) => ({
+      ...item,
+      modifiers: parseOrderItemModifiersJson(item.modifiersJson),
+    })),
+    order,
+    tickets,
   };
 }
 
@@ -2853,7 +2949,17 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
       }));
     },
     getOrderAggregate(orderId: string) {
-      return this.listOrderAggregates().find((aggregate) => aggregate.order.id === orderId);
+      const rows = loadAggregateRowsForOrder(db, orderId);
+
+      if (!rows) {
+        return undefined;
+      }
+
+      return {
+        order: rows.order,
+        tickets: rows.tickets,
+        items: rows.items,
+      };
     },
     cancelOrderLocally(orderId, input) {
       const timestamp = new Date().toISOString();
