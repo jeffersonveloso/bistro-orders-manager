@@ -100,6 +100,17 @@ export interface OperationalOrderAggregateScope {
   operationalDayStartAt: string;
 }
 
+export interface ArchiveCompletedOrdersInput {
+  archivedBefore: string;
+  limit?: number;
+}
+
+export interface ArchiveCompletedOrdersResult {
+  archivedAt: string;
+  archivedBefore: string;
+  archivedOrderIds: string[];
+}
+
 export interface ProductionRepository {
   listKitchens(): Kitchen[];
   listKitchenMappings(): MenuItemKitchenMapping[];
@@ -111,6 +122,9 @@ export interface ProductionRepository {
     scope: OperationalOrderAggregateScope,
   ): OrderAggregate[];
   getOrderAggregate(orderId: string): OrderAggregate | undefined;
+  archiveCompletedOrders?(
+    input: ArchiveCompletedOrdersInput,
+  ): ArchiveCompletedOrdersResult;
   updateItemStatus(
     orderId: string,
     itemId: string,

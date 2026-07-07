@@ -61,6 +61,7 @@ export function splitProviderOrder(
     id: orderId,
     externalId: input.externalId,
     reference: input.reference,
+    archivedAt: null,
     customerName: input.customerName ?? null,
     localCanceledAt: null,
     localCanceledByAreaId: null,

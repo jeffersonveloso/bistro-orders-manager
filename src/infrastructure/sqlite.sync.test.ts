@@ -462,6 +462,109 @@ describe("sqlite sync repository", () => {
     }
   });
 
+  it("archives completed historical orders without hiding direct detail lookups", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-05-13T14:00:00.000Z"));
+
+    const context = createProductionTestContext();
+
+    try {
+      const archivedOrderId = importOrder(
+        context.repository,
+        "archive-ready-order",
+        "2026-05-12T20:00:00.000Z",
+      );
+      const carryOverOrderId = importOrder(
+        context.repository,
+        "archive-carry-over-order",
+        "2026-05-12T23:30:00.000Z",
+      );
+      const todayReadyOrderId = importOrder(
+        context.repository,
+        "archive-today-order",
+        "2026-05-13T12:00:00.000Z",
+      );
+
+      context.database
+        .prepare(
+          `
+            UPDATE order_items
+            SET status = 'ready', updated_at = ?
+            WHERE order_id = ?
+          `,
+        )
+        .run("2026-05-12T20:10:00.000Z", archivedOrderId);
+      context.database
+        .prepare(
+          `
+            UPDATE kitchen_tickets
+            SET updated_at = ?
+            WHERE order_id = ?
+          `,
+        )
+        .run("2026-05-12T20:10:00.000Z", archivedOrderId);
+      context.database
+        .prepare(
+          `
+            UPDATE orders
+            SET updated_at = ?
+            WHERE id = ?
+          `,
+        )
+        .run("2026-05-12T20:10:00.000Z", archivedOrderId);
+
+      context.database
+        .prepare(
+          `
+            UPDATE order_items
+            SET status = 'ready', updated_at = ?
+            WHERE order_id = ?
+          `,
+        )
+        .run("2026-05-13T12:15:00.000Z", todayReadyOrderId);
+      context.database
+        .prepare(
+          `
+            UPDATE kitchen_tickets
+            SET updated_at = ?
+            WHERE order_id = ?
+          `,
+        )
+        .run("2026-05-13T12:15:00.000Z", todayReadyOrderId);
+      context.database
+        .prepare(
+          `
+            UPDATE orders
+            SET updated_at = ?
+            WHERE id = ?
+          `,
+        )
+        .run("2026-05-13T12:15:00.000Z", todayReadyOrderId);
+
+      const result = context.repository.archiveCompletedOrders?.({
+        archivedBefore: getOperationalDayStartIso(new Date()),
+      });
+      const visibleOrderIds = context.repository
+        .listOrderAggregates()
+        .map((aggregate) => aggregate.order.id);
+      const archivedOrder = context.repository.getOrderAggregate(archivedOrderId);
+
+      expect(result).toEqual(
+        expect.objectContaining({
+          archivedOrderIds: [archivedOrderId],
+        }),
+      );
+      expect(visibleOrderIds).toEqual(
+        expect.arrayContaining([carryOverOrderId, todayReadyOrderId]),
+      );
+      expect(visibleOrderIds).not.toContain(archivedOrderId);
+      expect(archivedOrder?.order.archivedAt).toEqual(expect.any(String));
+    } finally {
+      vi.useRealTimers();
+      context.close();
+    }
+  });
+
   it("persists exception lifecycle transitions and preserves acknowledged refresh state", () => {
     const context = createProductionTestContext();
 

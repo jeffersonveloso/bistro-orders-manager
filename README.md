@@ -132,6 +132,7 @@ Runtime contract for live mode:
 
 - `BISTRO_ANOTA_WEBHOOK_SECRET` protects `POST /api/integrations/anota-ai/webhook` through `Authorization: Bearer <secret>` and still accepts `x-bistro-anota-webhook-secret` for local/manual compatibility
 - `BISTRO_INTERNAL_SYNC_SECRET` protects `POST /api/internal/sync/anota-ai` through header `x-bistro-internal-sync-secret`
+- `BISTRO_INTERNAL_SYNC_SECRET` also protects `POST /api/internal/maintenance/archive-orders` through header `x-bistro-internal-sync-secret`
 - operational read routes and pages do **not** trigger reconciliation implicitly; provider sync must come from webhook delivery or an explicit scheduler/manual call to `POST /api/internal/sync/anota-ai`
 - `BISTRO_ANOTA_AI_BASE_URL` is optional; the adapter defaults to `https://api-parceiros.anota.ai/partnerauth`
 - `BISTRO_ANOTA_AI_CATALOG_BASE_URL` is optional; the catalog admin adapter defaults to `https://api-menu.anota.ai/partnerauth`
@@ -177,6 +178,7 @@ Runtime SQLite notes:
 - the runtime database uses `busy_timeout = 5000`
 - companion `-wal` and `-shm` files are expected beside the main SQLite file during operation
 - database growth review should consider the main `.sqlite` file together with `.sqlite-wal`
+- completed historical orders can be soft-archived through `POST /api/internal/maintenance/archive-orders`; archived orders leave aggregate list reads but remain addressable by direct `orderId`
 
 On startup it will:
 
@@ -226,6 +228,8 @@ Boot behavior by provider mode:
   - provider-facing Phase 1 intake
 - `/api/internal/sync/anota-ai`
   - authenticated reconciliation or replay trigger
+- `/api/internal/maintenance/archive-orders`
+  - authenticated archival trigger for completed historical orders
 - `/api/orders/[orderId]/sync-exceptions/[exceptionId]/acknowledge`
   - salão acknowledgement of an unresolved sync exception
 

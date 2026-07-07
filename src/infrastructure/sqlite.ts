@@ -244,6 +244,7 @@ function migrate(db: SqliteDatabase) {
       id TEXT PRIMARY KEY,
       external_id TEXT NOT NULL UNIQUE,
       reference TEXT NOT NULL,
+      archived_at TEXT,
       customer_name TEXT,
       local_canceled_at TEXT,
       local_canceled_by_area_id TEXT,
@@ -375,6 +376,8 @@ function migrate(db: SqliteDatabase) {
       ON order_sync_exceptions(provider, kind, external_order_id, order_id, last_seen_at DESC);
     CREATE INDEX IF NOT EXISTS idx_orders_created_at
       ON orders(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_orders_archived_updated
+      ON orders(archived_at, updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_orders_updated_at
       ON orders(updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_kitchen_tickets_kitchen_updated
@@ -494,6 +497,7 @@ function ensureOrderMetadataColumns(db: SqliteDatabase) {
   const hasLocalCancellationReason = columns.some(
     (column) => column.name === "local_cancellation_reason",
   );
+  const hasArchivedAt = columns.some((column) => column.name === "archived_at");
   const hasWaiterName = columns.some((column) => column.name === "waiter_name");
 
   if (!hasLocalCanceledAt) {
@@ -521,6 +525,13 @@ function ensureOrderMetadataColumns(db: SqliteDatabase) {
     db.exec(`
       ALTER TABLE orders
       ADD COLUMN local_cancellation_reason TEXT
+    `);
+  }
+
+  if (!hasArchivedAt) {
+    db.exec(`
+      ALTER TABLE orders
+      ADD COLUMN archived_at TEXT
     `);
   }
 
@@ -1512,6 +1523,7 @@ function loadAggregateRows(db: SqliteDatabase) {
           id,
           external_id as externalId,
           reference,
+          archived_at as archivedAt,
           customer_name as customerName,
           local_canceled_at as localCanceledAt,
           local_canceled_by_area_id as localCanceledByAreaId,
@@ -1522,6 +1534,7 @@ function loadAggregateRows(db: SqliteDatabase) {
           created_at as createdAt,
           updated_at as updatedAt
         FROM orders
+        WHERE archived_at IS NULL
         ORDER BY created_at ASC
       `,
     )
@@ -1591,6 +1604,7 @@ function loadAggregateRowsForOperationalOrders(
           id,
           external_id as externalId,
           reference,
+          archived_at as archivedAt,
           customer_name as customerName,
           local_canceled_at as localCanceledAt,
           local_canceled_by_area_id as localCanceledByAreaId,
@@ -1601,13 +1615,15 @@ function loadAggregateRowsForOperationalOrders(
           created_at as createdAt,
           updated_at as updatedAt
         FROM orders
-        WHERE
-          updated_at >= ?
-          OR EXISTS (
-            SELECT 1
-            FROM order_items
-            WHERE order_items.order_id = orders.id
-              AND order_items.status <> 'ready'
+        WHERE archived_at IS NULL
+          AND (
+            updated_at >= ?
+            OR EXISTS (
+              SELECT 1
+              FROM order_items
+              WHERE order_items.order_id = orders.id
+                AND order_items.status <> 'ready'
+            )
           )
         ORDER BY created_at ASC
       `,
@@ -1693,6 +1709,7 @@ function loadAggregateRowsForOrder(db: SqliteDatabase, orderId: string) {
           id,
           external_id as externalId,
           reference,
+          archived_at as archivedAt,
           customer_name as customerName,
           local_canceled_at as localCanceledAt,
           local_canceled_by_area_id as localCanceledByAreaId,
@@ -2179,6 +2196,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
       id,
       external_id,
       reference,
+      archived_at,
       customer_name,
       local_canceled_at,
       local_canceled_by_area_id,
@@ -2193,6 +2211,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
       @id,
       @externalId,
       @reference,
+      NULL,
       @customerName,
       NULL,
       NULL,
@@ -2284,6 +2303,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
       id,
       external_id,
       reference,
+      archived_at,
       customer_name,
       local_canceled_at,
       local_canceled_by_area_id,
@@ -2298,6 +2318,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
       @id,
       @externalId,
       @reference,
+      @archivedAt,
       @customerName,
       @localCanceledAt,
       @localCanceledByAreaId,
@@ -2311,6 +2332,7 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
     ON CONFLICT(id) DO UPDATE SET
       external_id = excluded.external_id,
       reference = excluded.reference,
+      archived_at = excluded.archived_at,
       customer_name = excluded.customer_name,
       local_canceled_at = excluded.local_canceled_at,
       local_canceled_by_area_id = excluded.local_canceled_by_area_id,
@@ -3224,6 +3246,53 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
 
       touchTicketAndOrder(orderId, resolvedKitchenId);
       return this.getOrderAggregate(orderId)!;
+    },
+    archiveCompletedOrders(input) {
+      const archivedAt = new Date().toISOString();
+      const eligibleOrderIds = (
+        db
+          .prepare(
+            `
+              SELECT id
+              FROM orders
+              WHERE archived_at IS NULL
+                AND updated_at < @archivedBefore
+                AND (
+                  local_canceled_at IS NOT NULL
+                  OR NOT EXISTS (
+                    SELECT 1
+                    FROM order_items
+                    WHERE order_items.order_id = orders.id
+                      AND order_items.status <> 'ready'
+                  )
+                )
+              ORDER BY updated_at ASC, created_at ASC
+              LIMIT COALESCE(@limit, -1)
+            `,
+          )
+          .all({
+            archivedBefore: input.archivedBefore,
+            limit: input.limit ?? null,
+          }) as Array<{ id: string }>
+      ).map((row) => row.id);
+
+      if (eligibleOrderIds.length > 0) {
+        const placeholders = eligibleOrderIds.map(() => "?").join(", ");
+
+        db.prepare(
+          `
+            UPDATE orders
+            SET archived_at = ?
+            WHERE id IN (${placeholders})
+          `,
+        ).run(archivedAt, ...eligibleOrderIds);
+      }
+
+      return {
+        archivedAt,
+        archivedBefore: input.archivedBefore,
+        archivedOrderIds: eligibleOrderIds,
+      };
     },
     listManagedKitchens() {
       return this.listKitchensForManagement();

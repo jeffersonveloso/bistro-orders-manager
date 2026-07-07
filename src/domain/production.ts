@@ -87,6 +87,7 @@ export interface OrderRecord {
   id: string;
   externalId: string;
   reference: string;
+  archivedAt?: string | null;
   customerName: string | null;
   localCanceledAt: string | null;
   localCanceledByAreaId: AreaId | null;

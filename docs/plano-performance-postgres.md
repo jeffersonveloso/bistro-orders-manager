@@ -284,7 +284,7 @@ Escopo adicional recomendado:
 
 - `[x]` Separar pedidos ativos de historico no hot path operacional
 - `[x]` Limitar board e salao a uma janela operacional curta ou apenas pedidos abertos
-- `[ ]` Definir estrategia de arquivamento para pedidos concluidos
+- `[x]` Definir estrategia de arquivamento para pedidos concluidos
 - `[ ]` Criar ou materializar um read model operacional proprio para board e salao
 - `[ ]` Atualizar esse read model nas mutacoes locais e nos eventos de sync
 - `[ ]` Revisar o contrato sincrono atual das portas de repositorio para futura conversao a `async`
@@ -309,6 +309,7 @@ Implementado nesta etapa:
 - o adaptador SQLite passou a considerar operacionais os pedidos atualizados desde o inicio do dia operacional ou com itens ainda nao prontos
 - pedidos historicos prontos deixaram de pesar no hot path de board e salao
 - detalhes por `orderId` continuam acessando o agregado completo, fora do corte operacional
+- pedidos concluidos e antigos agora podem ser arquivados explicitamente por rota interna autenticada, saindo de `listOrderAggregates()` sem quebrar lookup direto por `orderId`
 
 ## Fase 7 - Migracao para Postgres, se ainda necessaria
 
