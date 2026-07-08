@@ -14,6 +14,7 @@ import type {
 import type { AreaAccessRepository } from "@/src/application/area-access-service";
 import type { CatalogMappingRepository } from "@/src/application/catalog-mapping-service";
 import type { KitchenManagementRepository } from "@/src/application/kitchen-management-service";
+import { publishOperationalOrderChanged } from "@/src/application/operational-events";
 import { syncOrders } from "@/src/application/order-sync-service";
 import {
   getDashboardData,
@@ -388,6 +389,21 @@ function migrate(db: SqliteDatabase) {
       resolution_note TEXT
     );
 
+  `);
+
+  ensureProviderMappingColumns(db);
+  ensureProviderCatalogItemColumns(db);
+  ensureOrderMetadataColumns(db);
+  ensureKitchenManagementColumns(db);
+  ensureKitchenTicketMetadataColumns(db);
+  ensureOrderItemMetadataColumns(db);
+
+  // Os indices sao criados apos o backfill de colunas (ensure*Columns) porque
+  // alguns referenciam colunas adicionadas por ALTER TABLE em bases antigas
+  // (ex.: orders.archived_at, provider_catalog_items.provider_external_id).
+  // Um CREATE TABLE IF NOT EXISTS nao altera tabelas ja existentes, entao criar
+  // esses indices antes do backfill quebraria com "no such column".
+  db.exec(`
     CREATE INDEX IF NOT EXISTS idx_provider_events_external_order_id
       ON provider_events(provider, external_order_id);
     CREATE INDEX IF NOT EXISTS idx_provider_events_sync_run_id
@@ -423,13 +439,6 @@ function migrate(db: SqliteDatabase) {
     CREATE INDEX IF NOT EXISTS idx_operational_order_views_status_created
       ON operational_order_views(order_status, created_at ASC);
   `);
-
-  ensureProviderMappingColumns(db);
-  ensureProviderCatalogItemColumns(db);
-  ensureOrderMetadataColumns(db);
-  ensureKitchenManagementColumns(db);
-  ensureKitchenTicketMetadataColumns(db);
-  ensureOrderItemMetadataColumns(db);
 }
 
 function ensureProviderMappingColumns(db: SqliteDatabase) {
@@ -3197,10 +3206,23 @@ function createProductionRepository(db: SqliteDatabase): SqliteProductionReposit
 
     if (!record) {
       deleteOperationalOrderViewStatement.run(orderId);
+      notifyOperationalOrderChanged(orderId);
       return;
     }
 
     upsertOperationalOrderViewStatement.run(record);
+    notifyOperationalOrderChanged(orderId);
+  }
+
+  function notifyOperationalOrderChanged(orderId: string) {
+    // Best-effort: o push nao pode quebrar a mutacao que originou a mudanca.
+    // Como better-sqlite3 e sincrono, quando um cliente refizer a leitura via
+    // HTTP a transacao ja tera commitado, mesmo que a publicacao ocorra aqui.
+    try {
+      publishOperationalOrderChanged({ orderId });
+    } catch {
+      // ignora falha de notificacao
+    }
   }
 
   function refreshOperationalOrderViews(orderIds: string[]) {

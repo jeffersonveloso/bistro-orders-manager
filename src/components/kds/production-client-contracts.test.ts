@@ -77,7 +77,7 @@ describe("production client contracts", () => {
     vi.restoreAllMocks();
   });
 
-  it("slows polling down and pauses it while the page is hidden", () => {
+  it("uses slow fallback polling and pauses it while the page is hidden", () => {
     const originalDocument = globalThis.document;
 
     try {
@@ -88,14 +88,14 @@ describe("production client contracts", () => {
         },
       });
 
-      expect(getBoardQueryOptions().refetchInterval()).toBe(10_000);
+      expect(getBoardQueryOptions().refetchInterval()).toBe(60_000);
       expect(
         getOrderDetailQueryOptions({
           kitchenId: testKitchenIds.kitchen1,
           orderId: "order_anota-101",
         }).refetchInterval(),
-      ).toBe(5_000);
-      expect(getSalonQueryOptions().refetchInterval()).toBe(15_000);
+      ).toBe(60_000);
+      expect(getSalonQueryOptions().refetchInterval()).toBe(60_000);
       expect(getBoardQueryOptions().refetchIntervalInBackground).toBe(false);
       expect(getSalonQueryOptions().refetchIntervalInBackground).toBe(false);
 

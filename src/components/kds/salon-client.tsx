@@ -10,6 +10,7 @@ import {
   getProtectedSurfaceFeedback,
   getSalonQueryOptions,
 } from "@/src/components/kds/production-client-contracts";
+import { useOperationalEvents } from "@/src/components/kds/use-operational-events";
 import { ProtectedSurfaceFallback } from "@/src/components/kds/protected-surface-feedback";
 import { Button } from "@/src/components/ui/button";
 import { Card } from "@/src/components/ui/card";
@@ -203,6 +204,7 @@ export function SalonClient({ initialData }: { initialData?: SalonData }) {
   const [expandedSections, setExpandedSections] = useState<
     Partial<Record<SalonLaneKey, boolean>>
   >({});
+  useOperationalEvents();
   const salonQuery = useQuery(getSalonQueryOptions(initialData));
   const blockingAuthFeedback = getProtectedSurfaceFeedback(salonQuery.error);
 

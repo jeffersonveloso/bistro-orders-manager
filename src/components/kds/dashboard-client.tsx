@@ -58,6 +58,7 @@ import {
   prioritizeKitchens,
   salonQueryKey,
 } from "@/src/components/kds/production-client-contracts";
+import { useOperationalEvents } from "@/src/components/kds/use-operational-events";
 import { AreaSwitchButton } from "@/src/components/kds/area-switch-button";
 import { ItemObservationCallout } from "@/src/components/kds/item-observation-callout";
 import { ItemModifierList } from "@/src/components/kds/item-modifier-list";
@@ -656,6 +657,7 @@ export function DashboardClient({
     }
   }
 
+  useOperationalEvents();
   const boardQuery = useQuery(getBoardQueryOptions(initialData));
   const availableKitchenIds = useMemo(
     () =>

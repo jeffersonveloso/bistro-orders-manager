@@ -28,6 +28,7 @@ import {
   orderQueryRootKey,
   salonQueryKey,
 } from "@/src/components/kds/production-client-contracts";
+import { useOperationalEvents } from "@/src/components/kds/use-operational-events";
 import {
   LocalCancelOrderDialog,
   normalizeLocalCancelReason,
@@ -158,6 +159,7 @@ export function OrderDetailClient({
     nextStatus: "new" | "in_preparation";
   } | null>(null);
 
+  useOperationalEvents();
   const orderQuery = useQuery(
     getOrderDetailQueryOptions({
       initialData,

@@ -288,7 +288,7 @@ Escopo adicional recomendado:
 - `[x]` Criar ou materializar um read model operacional proprio para board e salao
 - `[x]` Atualizar esse read model nas mutacoes locais e nos eventos de sync
 - `[ ]` Revisar o contrato sincrono atual das portas de repositorio para futura conversao a `async`
-- `[ ]` Avaliar se o polling atual deve evoluir para invalidacao push, `SSE` ou `WebSocket`
+- `[x]` Avaliar se o polling atual deve evoluir para invalidacao push, `SSE` ou `WebSocket` (decisao registrada na Fase 6.5)
 
 Motivacao a partir da Fase 6:
 
@@ -312,6 +312,71 @@ Implementado nesta etapa:
 - pedidos concluidos e antigos agora podem ser arquivados explicitamente por rota interna autenticada, saindo de `listOrderAggregates()` sem quebrar lookup direto por `orderId`
 - board e salao agora podem ler uma projecao materializada por pedido em `operational_order_views`, evitando remontar o read model inteiro em cada request
 - essa projecao e atualizada nas importacoes, mutacoes locais, upserts de provider state e no ciclo de excecoes de sync
+
+## Fase 6.5 - Push de atualizacao via SSE (independente de Postgres)
+
+Status: `[x] Concluida`
+
+Objetivo: trocar o polling por invalidacao push, reduzindo latencia de sincronismo entre cozinhas e eliminando requests ociosos, sem acoplar dominio/aplicacao ao transporte e sem depender da migracao de banco.
+
+### Contexto que fundamenta a decisao
+
+- O deploy atual e um processo Node unico e long-running (`output: "standalone"`, `node server.js`, `better-sqlite3` in-process). Nao e serverless/edge, entao SSE funciona sem infra extra e um `EventEmitter` em memoria basta como pub/sub. Sem necessidade de Redis ou broker.
+- O trafego do KDS e quase todo servidor -> cliente. As acoes do cliente (iniciar preparo, marcar pronto, cancelar) sao pouco frequentes e ja trafegam por REST. Nao ha necessidade de canal bidirecional.
+- Ja existe ponto natural de emissao: toda mutacao/sync passa por `refreshOperationalOrderView()` em `src/infrastructure/sqlite.ts`, e a projecao `operational_order_views` ja concentra o estado operacional.
+- O polling ja foi relaxado na Fase 4 (board `10s`, detalhe `5s`, salao `15s`, pausado em background). Logo, esta fase e ganho de latencia e de trafego ocioso, nao correcao de gargalo agudo.
+
+### Decisao
+
+- Adotar `SSE`, nao `WebSocket`.
+  - `SSE` e um `ReadableStream` em route handler do App Router; `WebSocket` exigiria custom server ou servico separado.
+  - `EventSource` traz reconnect automatico e `Last-Event-ID` de graca.
+  - O canal cliente -> servidor que o `WebSocket` oferece nao e necessario aqui.
+- Usar o modelo "invalidation ping": o `SSE` transporta apenas um sinal leve (`board:dirty`, `order:<id>:dirty`, `salon:dirty`) e o cliente chama `invalidateQueries`. O payload continua vindo das rotas REST atuais.
+  - Nao altera o contrato das rotas de leitura nem a materialized view.
+  - Nao forca a conversao das portas sincronas para `async` (item mais caro/arriscado da Fase 7 fica desacoplado desta fase).
+  - TanStack Query continua dono do cache; troca-se apenas o gatilho de timer para evento.
+
+### Fluxo alvo
+
+1. Mutacao local ou evento de sync atualiza a projecao via `refreshOperationalOrderView(orderId)`
+2. Emissao de um evento no `EventEmitter` in-process (`board`, `order:<id>`, `salon`)
+3. Route handler `GET /api/events` mantem o stream `SSE` por cliente e repassa o sinal
+4. Cliente recebe o sinal e invalida a query correspondente no TanStack Query
+5. A query invalidada refaz a leitura pela rota REST ja existente
+
+### Mudancas
+
+- `[x]` Criar um barramento de eventos in-process isolado (`src/application/operational-events.ts`) com interface propria, sem vazar detalhe de transporte
+- `[x]` Emitir eventos a partir do ponto de atualizacao da projecao (`refreshOperationalOrderView` / `refreshOperationalOrderViews`)
+- `[x]` Emitir eventos tambem no fluxo de webhook e na rota interna de sync (coberto pelo ponto unico de emissao, ja que ambos passam por `refreshOperationalOrderView`)
+- `[x]` Criar route handler `GET /api/events` com `SSE` (heartbeat periodico e limpeza no `abort` da conexao)
+- `[x]` Respeitar o mesmo controle de acesso/area das rotas de leitura no canal `SSE` (via `withAreaSession`)
+- `[x]` Criar hook de cliente que assina o `SSE` e invalida `board`, `order:<id>` e `salon` no TanStack Query (`src/components/kds/use-operational-events.ts`, montado em board, salao e detalhe)
+- `[x]` Reduzir o polling para fallback lento (`60s`) em vez de remover, garantindo resiliencia se o `SSE` cair
+- `[x]` Manter pausa em background e reassinar ao voltar o foco (invalidacao no `visibilitychange` e reconnect automatico do `EventSource`)
+- `[x]` Cobrir com teste o barramento de eventos, o formato `SSE` e a rota `GET /api/events` end-to-end
+
+### Resultado esperado
+
+- Latencia de sincronismo entre cozinhas cai de `ate 10-15s` para praticamente instantanea
+- Queda expressiva de requests ociosos de polling
+- Sem regressao no modelo de dados nem nas portas sincronas
+- Fallback de polling elimina o risco de perda de sincronismo se o canal push falhar
+
+### Ressalvas
+
+- `SSE` mantem uma conexao viva por cliente. Com poucas telas de cozinha/salao e trivial; em cenario multi-instancia atras de load balancer o `EventEmitter` in-process deixa de bastar e exigiria um broker (fora do escopo atual).
+- Esta fase nao reduz o custo estrutural de leitura sob historico grande. Ela e ortogonal a Postgres e pode ser executada antes, de forma independente.
+
+### Relacao com a Fase 7
+
+- Pode ser executada antes da Fase 7 e nao depende dela.
+- Nao antecipa a conversao das portas para `async`; se a Fase 7 converter o fluxo, o barramento de eventos permanece valido por estar isolado do transporte de dados.
+
+Estimativa:
+
+- `0,5 a 1 dia`
 
 ## Fase 7 - Migracao para Postgres, se ainda necessaria
 
@@ -353,7 +418,8 @@ Estimativa:
 4. Fase 4 - Reduzir polling
 5. Fase 5 - Indices e ajustes SQLite
 6. Fase 6 - Reavaliacao com carga
-7. Fase 7 - Migrar para Postgres apenas se a evidencia justificar
+7. Fase 6.5 - Push de atualizacao via SSE, independente de Postgres
+8. Fase 7 - Migrar para Postgres apenas se a evidencia justificar
 
 ## Estimativa Consolidada
 

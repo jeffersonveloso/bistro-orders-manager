@@ -9,7 +9,18 @@ import { createProviderSyncService } from "@/src/application/provider-sync-servi
 import type { ProviderOrderSnapshot } from "@/src/domain/provider-sync";
 import { createMockOrderSyncProvider } from "@/src/infrastructure/mock-order-provider";
 import { createProductionTestContext } from "@/src/infrastructure/sqlite";
+import { getOperationalDayStartIso } from "@/src/lib/operational-time";
 import { resolveKitchenTestId, testKitchenIds } from "@/src/test/kitchen-test-ids";
+
+// Ancora um timestamp ao dia operacional atual. Cenarios que verificam a
+// coluna "Pronto" do board precisam de fixtures no dia operacional corrente,
+// porque getDashboardData usa a data real (`new Date()`) para decidir a janela
+// operacional. Datas fixas no passado saem dessa janela e somem do board.
+function currentOperationalDayIso(minutesIntoDay: number) {
+  return new Date(
+    Date.parse(getOperationalDayStartIso()) + minutesIntoDay * 60_000,
+  ).toISOString();
+}
 
 function createSnapshot(
   externalOrderId: string,
@@ -1509,7 +1520,7 @@ describe("provider sync service", () => {
   it("keeps provider-projected ready tickets in pronto after removal-only updates", async () => {
     const snapshot = createSnapshot("external-projected-ready-removal", {
       providerStatus: "finalized",
-      providerUpdatedAt: "2026-06-04T12:00:00.000Z",
+      providerUpdatedAt: currentOperationalDayIso(12 * 60),
     });
     const provider = createMutableSyncProvider([snapshot]);
     const context = createProductionTestContext();
@@ -1543,7 +1554,7 @@ describe("provider sync service", () => {
       provider.setSnapshot(
         createSnapshot("external-projected-ready-removal", {
           providerStatus: "confirmed",
-          providerUpdatedAt: "2026-06-04T12:08:00.000Z",
+          providerUpdatedAt: currentOperationalDayIso(12 * 60 + 8),
           items: [
             {
               externalItemId: "external-projected-ready-removal-bakery",
@@ -2057,7 +2068,7 @@ describe("provider sync service", () => {
   it("keeps unaffected kitchens with local new items unchanged when another kitchen is reopened", async () => {
     const snapshot = createSnapshot("external-projected-ready-cross-kitchen-added-item", {
       providerStatus: "finalized",
-      providerUpdatedAt: "2026-06-04T12:00:00.000Z",
+      providerUpdatedAt: currentOperationalDayIso(12 * 60),
       items: [
         {
           externalItemId:
@@ -2105,7 +2116,7 @@ describe("provider sync service", () => {
       provider.setSnapshot(
         createSnapshot("external-projected-ready-cross-kitchen-added-item", {
           providerStatus: "finalized",
-          providerUpdatedAt: "2026-06-04T12:08:00.000Z",
+          providerUpdatedAt: currentOperationalDayIso(12 * 60 + 8),
           items: [
             {
               externalItemId:

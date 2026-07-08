@@ -14,9 +14,12 @@ import {
 export const boardQueryKey = ["board"] as const;
 export const orderQueryRootKey = ["order"] as const;
 export const salonQueryKey = ["salon"] as const;
-const boardRefetchIntervalMs = 10_000;
-const orderDetailRefetchIntervalMs = 5_000;
-const salonRefetchIntervalMs = 15_000;
+// A atualizacao primaria agora vem do push SSE (ver use-operational-events).
+// O polling permanece apenas como fallback lento, para resiliencia caso o
+// canal push caia, e segue pausado quando a aba esta em background.
+const boardRefetchIntervalMs = 60_000;
+const orderDetailRefetchIntervalMs = 60_000;
+const salonRefetchIntervalMs = 60_000;
 
 export function canManageKitchen(
   managedKitchenIds: readonly KitchenAreaId[],
