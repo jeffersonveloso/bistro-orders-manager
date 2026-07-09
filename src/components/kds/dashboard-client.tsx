@@ -57,6 +57,7 @@ import {
   orderQueryRootKey,
   prioritizeKitchens,
   salonQueryKey,
+  syncOperationalOrders,
 } from "@/src/components/kds/production-client-contracts";
 import { useOperationalEvents } from "@/src/components/kds/use-operational-events";
 import { AreaSwitchButton } from "@/src/components/kds/area-switch-button";
@@ -699,6 +700,16 @@ export function DashboardClient({
       setBusyTicketId(null);
     },
   });
+  const refreshBoardMutation = useMutation({
+    mutationFn: async () => syncOperationalOrders(),
+    onSettled: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: boardQueryKey }),
+        queryClient.invalidateQueries({ queryKey: orderQueryRootKey }),
+        queryClient.invalidateQueries({ queryKey: salonQueryKey }),
+      ]);
+    },
+  });
   const localCancelMutation = useMutation({
     mutationFn: async ({
       orderId,
@@ -774,6 +785,7 @@ export function DashboardClient({
   });
   const blockingAuthFeedback = getProtectedSurfaceFeedback(boardQuery.error);
   const actionAuthFeedback =
+    getProtectedSurfaceFeedback(refreshBoardMutation.error) ??
     getProtectedSurfaceFeedback(ticketMutation.error) ??
     getProtectedSurfaceFeedback(localCancelMutation.error) ??
     getProtectedSurfaceFeedback(applyChangedSyncExceptionMutation.error) ??
@@ -1267,13 +1279,16 @@ export function DashboardClient({
             <Button
               data-testid="refresh-board"
               variant="secondary"
-              onClick={() => boardQuery.refetch()}
-              disabled={boardQuery.isRefetching}
+              onClick={() => refreshBoardMutation.mutate()}
+              disabled={refreshBoardMutation.isPending}
             >
               <RefreshCw
-                className={cn("size-4", boardQuery.isRefetching && "animate-spin")}
+                className={cn(
+                  "size-4",
+                  refreshBoardMutation.isPending && "animate-spin",
+                )}
               />
-              Atualizar
+              Sincronizar
             </Button>
             <div className="ml-2 pl-2">
               <AreaSwitchButton />

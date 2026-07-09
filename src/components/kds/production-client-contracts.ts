@@ -4,6 +4,7 @@ import type {
   OrderDetailData,
   SalonData,
 } from "@/src/application/production-service";
+import type { SyncRunResult } from "@/src/domain/provider-sync";
 import type { KitchenAreaId } from "@/src/domain/area-access";
 import {
   fetchJson,
@@ -89,6 +90,18 @@ export function getSalonQueryOptions(initialData?: SalonData) {
     refetchInterval: () => getVisibleRefetchInterval(salonRefetchIntervalMs),
     refetchIntervalInBackground: false,
   } as const;
+}
+
+export async function syncOperationalOrders(input?: {
+  externalOrderId?: string;
+}) {
+  return fetchJson<SyncRunResult>("/api/orders/sync", {
+    body: JSON.stringify(input ?? {}),
+    headers: {
+      "Content-Type": "application/json",
+    },
+    method: "POST",
+  });
 }
 
 export function hasAuthorizedOrderAccess(

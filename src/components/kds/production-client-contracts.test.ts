@@ -20,6 +20,7 @@ import {
   getDashboardInvalidationKeys,
   getOrderDetailQueryOptions,
   getSalonQueryOptions,
+  syncOperationalOrders,
 } from "@/src/components/kds/production-client-contracts";
 import { ReadyStatusRevertDialog } from "@/src/components/kds/ready-status-revert-dialog";
 import { SalonClient } from "@/src/components/kds/salon-client";
@@ -155,6 +156,45 @@ describe("production client contracts", () => {
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/salon",
       expect.objectContaining({ cache: "no-store" }),
+    );
+  });
+
+  it("posts a protected operational reconciliation when the board requests sync", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          errorCount: 0,
+          ignored: 0,
+          imported: 1,
+          openedExceptions: 0,
+          processed: 1,
+          resolvedExceptions: 0,
+          runId: "sync-run-1",
+          status: "completed",
+        }),
+        {
+          headers: {
+            "Content-Type": "application/json",
+          },
+          status: 200,
+        },
+      ),
+    );
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    await syncOperationalOrders();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/orders/sync",
+      expect.objectContaining({
+        body: "{}",
+        cache: "no-store",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        method: "POST",
+      }),
     );
   });
 
