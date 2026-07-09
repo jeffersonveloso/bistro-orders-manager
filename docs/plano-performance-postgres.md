@@ -287,7 +287,7 @@ Escopo adicional recomendado:
 - `[x]` Definir estrategia de arquivamento para pedidos concluidos
 - `[x]` Criar ou materializar um read model operacional proprio para board e salao
 - `[x]` Atualizar esse read model nas mutacoes locais e nos eventos de sync
-- `[ ]` Revisar o contrato sincrono atual das portas de repositorio para futura conversao a `async`
+- `[x]` Revisar o contrato sincrono atual das portas de repositorio para futura conversao a `async`
 - `[x]` Avaliar se o polling atual deve evoluir para invalidacao push, `SSE` ou `WebSocket` (decisao registrada na Fase 6.5)
 
 Motivacao a partir da Fase 6:
@@ -312,6 +312,9 @@ Implementado nesta etapa:
 - pedidos concluidos e antigos agora podem ser arquivados explicitamente por rota interna autenticada, saindo de `listOrderAggregates()` sem quebrar lookup direto por `orderId`
 - board e salao agora podem ler uma projecao materializada por pedido em `operational_order_views`, evitando remontar o read model inteiro em cada request
 - essa projecao e atualizada nas importacoes, mutacoes locais, upserts de provider state e no ciclo de excecoes de sync
+- a revisao do contrato sincrono foi formalizada em `src/application/async-repository-contracts.ts`, com contratos promise-based paralelos para `ProductionRepository`, `CatalogMappingRepository` e `KitchenManagementRepository`
+- `ProviderSyncRepository.runInTransaction()` foi identificado como o ponto de maior acoplamento ao modelo sincrono atual; o contrato revisado propoe `withTransaction(async work)` para a migracao futura, sem forcar essa troca no runtime SQLite atual
+- testes em `src/application/async-repository-contracts.test.ts` agora travam essa revisao e evitam regressao silenciosa no desenho preparatorio da Fase 7
 
 ## Fase 6.5 - Push de atualizacao via SSE (independente de Postgres)
 

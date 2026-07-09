@@ -102,6 +102,12 @@ The code is intentionally split into four layers:
 
 This keeps the production workflow independent from the external order source.
 
+Async-contract review for a future Postgres migration is now captured in
+`src/application/async-repository-contracts.ts`.
+The current SQLite runtime remains synchronous, but the reviewed Phase 7 target
+is explicit for repository reads/writes and isolates the transaction seam that
+will need a dedicated async `withTransaction(...)` contract.
+
 ## External Integration Boundary
 
 The application does **not** couple production logic directly to Anota AI payload semantics.
