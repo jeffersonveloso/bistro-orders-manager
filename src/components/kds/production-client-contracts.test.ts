@@ -198,6 +198,47 @@ describe("production client contracts", () => {
     );
   });
 
+  it("posts a targeted operational reconciliation when the order detail requests sync", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          errorCount: 0,
+          ignored: 0,
+          imported: 0,
+          openedExceptions: 0,
+          processed: 1,
+          resolvedExceptions: 0,
+          runId: "sync-run-2",
+          status: "completed",
+        }),
+        {
+          headers: {
+            "Content-Type": "application/json",
+          },
+          status: 200,
+        },
+      ),
+    );
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    await syncOperationalOrders({ externalOrderId: "anota-101" });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/orders/sync",
+      expect.objectContaining({
+        body: JSON.stringify({
+          externalOrderId: "anota-101",
+        }),
+        cache: "no-store",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        method: "POST",
+      }),
+    );
+  });
+
   it("keeps order-detail invalidation aligned with protected board and order keys", () => {
     expect(getDashboardInvalidationKeys("order_anota-101", "kitchen-1")).toEqual([
       ["board"],
@@ -270,6 +311,7 @@ describe("production client contracts", () => {
       expect(dashboardMarkup).not.toContain("Campainha desligada");
       expect(salonMarkup).toContain('data-testid="switch-area-action"');
       expect(orderDetailMarkup).toContain('data-testid="open-catalog-action"');
+      expect(orderDetailMarkup).toContain('data-testid="order-detail-sync-action"');
       expect(orderDetailMarkup).toContain('data-testid="switch-area-action"');
       expect(orderDetailMarkup).toContain(
         'data-testid="order-detail-toggle-other-kitchen"',

@@ -543,6 +543,7 @@ describe("production demo scenarios", () => {
       );
 
       expect(detail?.focusKitchenId).toBe(testKitchenIds.kitchen2);
+      expect(detail?.externalOrderId).toBe("anota-102");
       expect(detail?.focusTicketStatus).toBe("in_preparation");
       expect(detail?.otherKitchens).toHaveLength(1);
       expect(detail?.otherKitchen?.statusKey).toBe("ready");

@@ -237,6 +237,7 @@ export interface SalonData {
 
 export interface OrderDetailData {
   orderId: string;
+  externalOrderId: string | null;
   reference: string;
   customerName: string | null;
   waiterName: string | null;
@@ -1714,6 +1715,7 @@ export function getOrderDetailData(
 
   return {
     orderId: aggregate.order.id,
+    externalOrderId: aggregate.order.externalId,
     reference: aggregate.order.reference,
     customerName: aggregate.order.customerName,
     waiterName: aggregate.order.waiterName,

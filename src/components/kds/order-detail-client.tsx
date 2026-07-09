@@ -9,6 +9,7 @@ import {
   Eye,
   EyeOff,
   History,
+  RefreshCw,
   ReceiptText,
   TriangleAlert,
   UserRound,
@@ -27,6 +28,7 @@ import {
   getProtectedSurfaceFeedback,
   orderQueryRootKey,
   salonQueryKey,
+  syncOperationalOrders,
 } from "@/src/components/kds/production-client-contracts";
 import { useOperationalEvents } from "@/src/components/kds/use-operational-events";
 import {
@@ -235,6 +237,19 @@ export function OrderDetailClient({
       ]);
     },
   });
+  const syncOrderMutation = useMutation({
+    mutationFn: async (externalOrderId: string) =>
+      syncOperationalOrders({ externalOrderId }),
+    onSettled: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: boardQueryKey }),
+        queryClient.invalidateQueries({
+          queryKey: [...orderQueryRootKey, orderId],
+        }),
+        queryClient.invalidateQueries({ queryKey: salonQueryKey }),
+      ]);
+    },
+  });
   const acknowledgeSyncExceptionMutation = useMutation({
     mutationFn: async ({
       exceptionId,
@@ -286,6 +301,7 @@ export function OrderDetailClient({
   });
   const blockingAuthFeedback = getProtectedSurfaceFeedback(orderQuery.error);
   const actionAuthFeedback =
+    getProtectedSurfaceFeedback(syncOrderMutation.error) ??
     getProtectedSurfaceFeedback(ticketMutation.error) ??
     getProtectedSurfaceFeedback(itemMutation.error) ??
     getProtectedSurfaceFeedback(localCancelMutation.error) ??
@@ -410,6 +426,23 @@ export function OrderDetailClient({
                   <ArrowUpRight className="size-4" />
                 </Link>
               </Button>
+              {data.externalOrderId ? (
+                <Button
+                  data-testid="order-detail-sync-action"
+                  disabled={syncOrderMutation.isPending}
+                  onClick={() => syncOrderMutation.mutate(data.externalOrderId!)}
+                  size="sm"
+                  variant="secondary"
+                >
+                  <RefreshCw
+                    className={cn(
+                      "size-4",
+                      syncOrderMutation.isPending && "animate-spin",
+                    )}
+                  />
+                  Sincronizar pedido
+                </Button>
+              ) : null}
               <div className="ml-2 pl-2">
                 <AreaSwitchButton />
               </div>
