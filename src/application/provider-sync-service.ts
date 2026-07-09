@@ -1580,10 +1580,43 @@ function applyImportedSnapshot({
     current: relevantChange.current,
     diffs: relevantChange.diffs,
   };
+  const metadataChanged = hasImportedOrderMetadataChange(
+    importedContext.aggregate,
+    snapshot,
+  );
 
   repository.upsertProviderOrder(state);
 
   if (!relevantChange.relevant) {
+    if (metadataChanged) {
+      repository.replaceImportedOrder(
+        buildAppliedSplitOrderResult({
+          aggregate: importedContext.aggregate,
+          appliedAt: context.syncedAt,
+          changeDetails: changedExceptionDetails,
+          nextSplitOrder: splitProviderOrder(
+            normalizeSnapshotOrThrow(provider, snapshot),
+            repository.listKitchenMappings(),
+          ),
+          previousProviderStatus: existingState?.providerStatus,
+        }),
+      );
+
+      return {
+        outcome: "applied",
+        externalOrderId: snapshot.externalOrderId,
+        orderId: importedContext.importedOrderId,
+        exceptionId: null,
+        exceptionKind: null,
+        importedCount: 0,
+        ignoredCount: 0,
+        exceptionCount: 0,
+        resolvedExceptionCount,
+        errorCount: 0,
+        technicalFailure: false,
+      };
+    }
+
     resolvedExceptionCount += resolveMatchingExceptionIfPresent(repository, {
       externalOrderId: snapshot.externalOrderId,
       kind: "changed_externally",
@@ -2327,10 +2360,34 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+function hasImportedOrderMetadataChange(
+  importedOrder: OrderAggregate,
+  snapshot: ProviderOrderSnapshot,
+) {
+  return (
+    normalizeReferenceValue(importedOrder.order.reference) !==
+      normalizeReferenceValue(snapshot.reference) ||
+    normalizeNullableText(importedOrder.order.customerName) !==
+      normalizeNullableText(snapshot.customerName) ||
+    normalizeNullableText(importedOrder.order.waiterName) !==
+      normalizeNullableText(snapshot.waiterName) ||
+    normalizeNullableText(importedOrder.order.source) !==
+      normalizeNullableText(snapshot.channel)
+  );
+}
+
 function hashSnapshot(snapshot: ProviderOrderSnapshot) {
   return crypto
     .createHash("sha256")
-    .update(JSON.stringify(buildComparisonState(snapshot)))
+    .update(
+      JSON.stringify({
+        channel: normalizeNullableText(snapshot.channel),
+        comparison: buildComparisonState(snapshot),
+        customerName: normalizeNullableText(snapshot.customerName),
+        reference: normalizeReferenceValue(snapshot.reference),
+        waiterName: normalizeNullableText(snapshot.waiterName),
+      }),
+    )
     .digest("hex");
 }
 
@@ -2360,6 +2417,10 @@ function buildSnapshotItemMatchKey(
   }
 
   return `name:${name.trim().toLowerCase()}`;
+}
+
+function normalizeReferenceValue(value: string | null | undefined) {
+  return typeof value === "string" ? value.trim() : "";
 }
 
 function selectImportedReplayExternalOrderIds({

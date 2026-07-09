@@ -128,6 +128,7 @@ function createMutableSyncProvider(
         externalId: snapshot.externalOrderId,
         reference: snapshot.reference,
         customerName: snapshot.customerName,
+        waiterName: snapshot.waiterName,
         channel: snapshot.channel,
         createdAt: snapshot.providerUpdatedAt,
         items: snapshot.items.map((item) => {
@@ -951,6 +952,86 @@ describe("provider sync service", () => {
           ]),
         }),
       );
+    } finally {
+      context.close();
+    }
+  });
+
+  it("applies metadata-only provider changes to the local order and operational view", async () => {
+    const snapshot = createSnapshot("external-metadata");
+    const provider = createMutableSyncProvider([snapshot]);
+    const context = createProductionTestContext();
+    const service = createProviderSyncService({
+      provider,
+      repository: context.repository,
+    });
+
+    try {
+      const imported = await service.handleWebhook({
+        provider: "anota_ai",
+        deliveryKey: "delivery-metadata-1",
+        eventType: "order.confirmed",
+        externalOrderId: snapshot.externalOrderId,
+        payload: { id: snapshot.externalOrderId },
+      });
+
+      context.repository.updateItemStatus(
+        imported.orderId!,
+        `${imported.orderId}__external-metadata-drink`,
+        "ready",
+      );
+
+      provider.setSnapshot(
+        createSnapshot("external-metadata", {
+          customerName: "Mesa 21",
+          providerUpdatedAt: "2026-05-11T12:07:00.000Z",
+          reference: "Pedido 21-A",
+          waiterName: "Clara",
+        }),
+      );
+
+      const changed = await service.handleWebhook({
+        provider: "anota_ai",
+        deliveryKey: "delivery-metadata-2",
+        eventType: "order.updated",
+        externalOrderId: snapshot.externalOrderId,
+        payload: { id: snapshot.externalOrderId },
+      });
+      const aggregate = context.repository.getOrderAggregate(imported.orderId!);
+      const operationalView = context.repository
+        .listOperationalOrderViews()
+        .find((view) => view.orderId === imported.orderId!);
+      const changedException = context.repository
+        .listSyncExceptionsForOrder(imported.orderId!)
+        .find((exception) => exception.kind === "changed_externally");
+
+      expect(changed).toEqual(
+        expect.objectContaining({
+          status: "completed",
+          outcome: "applied",
+          exceptionKind: null,
+        }),
+      );
+      expect(aggregate?.order).toEqual(
+        expect.objectContaining({
+          customerName: "Mesa 21",
+          reference: "Pedido 21-A",
+          waiterName: "Clara",
+        }),
+      );
+      expect(
+        aggregate?.items.find(
+          (item) => item.externalItemId === "external-metadata-drink",
+        )?.status,
+      ).toBe("ready");
+      expect(operationalView).toEqual(
+        expect.objectContaining({
+          customerName: "Mesa 21",
+          reference: "Pedido 21-A",
+          waiterName: "Clara",
+        }),
+      );
+      expect(changedException).toBeUndefined();
     } finally {
       context.close();
     }
