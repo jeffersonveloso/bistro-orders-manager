@@ -150,7 +150,7 @@ Mudancas:
 - `[x]` Remover `maybeRefreshRuntimeProviderSync()` das paginas de leitura
 - `[x]` Manter sincronizacao via webhook
 - `[x]` Manter sincronizacao via rota interna autenticada
-- `[x]` Definir execucao por job agendado
+- `[x]` Executar reconciliacao periodica no runtime Node em modo `anota_ai`, fora das rotas de leitura
 - `[x]` Avaliar refresh manual no board via botao explicito
 
 Resultado esperado:

@@ -29,6 +29,8 @@ Phase 1 does **not** cover:
 | `BISTRO_ANOTA_AI_CATALOG_LIST_PATH` | Catalog admin pull | Optional. Defaults to `v2/nm-category/rest/simple-item/export/v2`. | Contract documented and code-covered. Tenant-specific divergence remains a pilot check. |
 | `BISTRO_ANOTA_WEBHOOK_SECRET` | Webhook intake | Required for `POST /api/integrations/anota-ai/webhook`. Checked against `Authorization: Bearer <secret>` and also accepted in `x-bistro-anota-webhook-secret` for local/manual compatibility. | Local QA verified both the route and payload shape. Provider-side secret ownership and console wiring remain blocked without a live tenant. |
 | `BISTRO_INTERNAL_SYNC_SECRET` | Reconciliation | Required for `POST /api/internal/sync/anota-ai`. Checked against `x-bistro-internal-sync-secret`. | Local QA verified the route and replay bodies. Scheduler ownership and secret rotation remain pilot-only follow-up. |
+| `BISTRO_PROVIDER_SYNC_READ_REFRESH_INTERVAL_MS` | Delayed or missing provider updates | Interval of the in-process reconciliation safety net. Defaults to `30000` ms and runs only in `anota_ai` mode. | The job starts with the Node runtime and does not add provider work to operational read routes. |
+| `BISTRO_PROVIDER_SYNC_READ_REFRESH_OVERLAP_MS` | Delayed or missing provider updates | Lookback window used by each in-process reconciliation run. Defaults to `120000` ms. | Must be larger than the interval to tolerate late list visibility and provider clock variance. |
 | `BISTRO_DATABASE_PATH` | Optional but operationally relevant | Overrides the default SQLite file path for isolated local, QA, or pilot runs. | Verified locally with isolated QA and E2E databases. Final deployment path and backup policy remain operational decisions. |
 | `BISTRO_CHANGED_ORDER_AUTO_APPLY_MODE` | Post-import provider changes | Optional. Defaults to `safe_only`; supported values are `off`, `safe_only`, and `all`. | `safe_only` preserves current removal-only auto-apply. `all` auto-applies mapped changes while keeping resolved sync trail and item markers visible in order detail. |
 
@@ -49,9 +51,9 @@ Before enabling `anota_ai` mode:
 2. Populate the Anota AI catalog item `externalID` or `external_id` fields with values that are bound in those mappings.
 3. Provision both shared secrets and confirm who owns rotation for each channel.
 4. Confirm the instance can write to `BISTRO_DATABASE_PATH`.
-5. Confirm an external scheduler or manual runbook exists for `POST /api/internal/sync/anota-ai`.
+5. Confirm the production deployment runs a single long-lived Node instance. The in-process reconciliation job is the scheduled safety net; `POST /api/internal/sync/anota-ai` remains available for manual recovery and external automation.
 
-Repository QA validated the reconciliation HTTP surface and targeted replay commands locally. A real scheduler cadence, owner, and production invocation path remain pilot-only follow-up because no scheduler service was available in this repository environment.
+Repository QA validated the reconciliation HTTP surface and targeted replay commands locally. The application now owns the fallback cadence in its Node runtime; production still needs normal monitoring for webhook delivery, provider availability, and sync failures.
 
 ## Catalog Mapping Contract
 

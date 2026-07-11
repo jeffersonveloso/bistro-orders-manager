@@ -139,7 +139,8 @@ Runtime contract for live mode:
 - `BISTRO_ANOTA_WEBHOOK_SECRET` protects `POST /api/integrations/anota-ai/webhook` through `Authorization: Bearer <secret>` and still accepts `x-bistro-anota-webhook-secret` for local/manual compatibility
 - `BISTRO_INTERNAL_SYNC_SECRET` protects `POST /api/internal/sync/anota-ai` through header `x-bistro-internal-sync-secret`
 - `BISTRO_INTERNAL_SYNC_SECRET` also protects `POST /api/internal/maintenance/archive-orders` through header `x-bistro-internal-sync-secret`
-- operational read routes and pages do **not** trigger reconciliation implicitly; provider sync must come from webhook delivery or an explicit scheduler/manual call to `POST /api/internal/sync/anota-ai`
+- operational read routes and pages do **not** trigger reconciliation implicitly; in `anota_ai` mode the Node runtime reconciles the rolling provider window at startup and then periodically, while webhook delivery remains the lowest-latency path
+- `BISTRO_PROVIDER_SYNC_READ_REFRESH_INTERVAL_MS` controls the internal reconciliation cadence (default `30000` ms); `BISTRO_PROVIDER_SYNC_READ_REFRESH_OVERLAP_MS` controls how far back each run queries provider changes (default `120000` ms)
 - `BISTRO_ANOTA_AI_BASE_URL` is optional; the adapter defaults to `https://api-parceiros.anota.ai/partnerauth`
 - `BISTRO_ANOTA_AI_CATALOG_BASE_URL` is optional; the catalog admin adapter defaults to `https://api-menu.anota.ai/partnerauth`
 - `BISTRO_ANOTA_AI_CATALOG_LIST_PATH` is optional; the catalog admin adapter defaults to `v2/nm-category/rest/simple-item/export/v2`
