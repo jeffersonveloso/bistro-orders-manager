@@ -23,12 +23,12 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  startTransition,
   useDeferredValue,
   useEffect,
   useMemo,
   useRef,
   useState,
+  useTransition,
 } from "react";
 import type { ComponentType } from "react";
 
@@ -68,6 +68,7 @@ import {
   LocalCancelOrderDialog,
   normalizeLocalCancelReason,
 } from "@/src/components/kds/local-cancel-order-dialog";
+import { OrderOpeningOverlay } from "@/src/components/kds/order-opening-overlay";
 import {
   ProtectedSurfaceBanner,
   ProtectedSurfaceFallback,
@@ -522,6 +523,11 @@ export function DashboardClient({
     preferenceScopeKey?.trim() ||
     `${showAllKitchensByDefault ? "elevated" : "station"}:${activeKitchenId}`;
   const [busyTicketId, setBusyTicketId] = useState<string | null>(null);
+  const [isNavigationPending, startTransition] = useTransition();
+  const [openingTicket, setOpeningTicket] = useState<{
+    customerName: string | null;
+    reference: string;
+  } | null>(null);
   const [customerFilter, setCustomerFilter] = useState("");
   const [referenceFilter, setReferenceFilter] = useState("");
   const [columnVisibility, setColumnVisibility] = useState(
@@ -1103,10 +1109,18 @@ export function DashboardClient({
     });
   }
 
-  function openTicket(orderId: string, focusKitchenId: KitchenAreaId) {
+  function openTicket(ticket: BoardTicketCard) {
+    const orderId = ticket.orderId;
+    const focusKitchenId = ticket.kitchenId;
+
     updateNewOrderNotificationIds((current) =>
       acknowledgeTrackedKitchenOrder(current, orderId),
     );
+
+    setOpeningTicket({
+      customerName: ticket.customerName,
+      reference: ticket.reference,
+    });
 
       const returnTo = (() => {
         const searchParams = buildDashboardSearchParams(
@@ -1162,7 +1176,7 @@ export function DashboardClient({
             </div>
             <div className="space-y-2">
               <h1 className="font-display text-5xl uppercase tracking-[0.08em] text-[var(--ink-strong)] md:text-7xl">
-                Sync board para duas cozinhas
+                Sync board para múltiplas cozinhas
               </h1>
               <p className="max-w-3xl text-base text-[var(--ink-soft)] md:text-lg">
                 Cada cozinha vê sua própria fila, acompanha o avanço da outra e
@@ -1617,7 +1631,7 @@ export function DashboardClient({
                                   key={ticket.ticketId}
                                   onClick={
                                     isActionKitchen
-                                      ? () => openTicket(ticket.orderId, ticket.kitchenId)
+                                      ? () => openTicket(ticket)
                                       : undefined
                                   }
                                   onKeyDown={
@@ -1628,7 +1642,7 @@ export function DashboardClient({
                                             event.key === " "
                                           ) {
                                             event.preventDefault();
-                                            openTicket(ticket.orderId, ticket.kitchenId);
+                                            openTicket(ticket);
                                           }
                                         }
                                       : undefined
@@ -2120,6 +2134,13 @@ export function DashboardClient({
             </div>
           </Card>
         ) : null}
+
+        <OrderOpeningOverlay
+          customerName={openingTicket?.customerName}
+          isOpen={isNavigationPending && openingTicket !== null}
+          onDismiss={() => setOpeningTicket(null)}
+          reference={openingTicket?.reference}
+        />
 
         {pendingLocalCancel ? (
           <LocalCancelOrderDialog
